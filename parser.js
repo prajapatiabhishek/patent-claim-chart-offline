@@ -86,8 +86,17 @@
     return afterBrief >= 0 ? afterBrief : first;
   }
 
+  /* Rejoin words that the printed page broke at a line end. The hyphen is kept when the
+     hyphenated form is also printed whole somewhere else in the document. */
+  function joinBrokenWords(t) {
+    return t.replace(/([A-Za-z]+)-[ \t]*\n+[ \t]*([a-z]+)/g, function (all, a, b) {
+      var whole = new RegExp('\\b' + a + '-' + b + '\\b', 'i');
+      return whole.test(t) ? a + '-' + b : a + b;
+    });
+  }
+
   function parseDocument(fullText) {
-    var text = stripNoise(fullText);
+    var text = joinBrokenWords(stripNoise(fullText));
     var out = { front: text.slice(0, 7000), claims: [], description: '', descriptionFound: false, claimsFound: false, paraCount: 0, warnings: [] };
 
     var descIdx = findDescriptionStart(text);
@@ -112,18 +121,23 @@
       }
       out.claimsFound = true;
     } else {
-      out.warnings.push('Claims could not be found in this PDF. Paste the claims text on the patent card.');
+      out.warnings.push('Claims could not be found in this PDF. Try another copy of the patent, for example the PDF from Google Patents.');
     }
 
     var desc = '';
     if (descIdx >= 0) {
       out.descriptionFound = true;
       desc = claimsAfterDesc ? text.slice(descIdx, claimsStart) : text.slice(descIdx);
-      desc = desc.replace(/\n[ \t]*(?:what\s+is\s+claimed\s+is|we\s+claim|i\s+claim|the\s+invention\s+claimed\s+is|claims?)\s*:?\s*$/i, '');
     } else {
-      desc = claimsAfterDesc ? text.slice(0, claimsStart) : text;
-      out.warnings.push('No "Detailed Description" heading was found, so the whole text before the claims was used. Check the meanings against the Background and Summary.');
+      var br = BRIEF_RE.exec(text);
+      if (br && (!claimsAfterDesc || claimsStart > br.index)) {
+        desc = claimsAfterDesc ? text.slice(br.index, claimsStart) : text.slice(br.index);
+        out.warnings.push('No "Detailed Description" heading was found. The text from "Brief Description of the Drawings" onward is used instead. Background and Summary before it are left out.');
+      } else {
+        out.warnings.push('No "Detailed Description" heading was found, so no passages can be taken from this PDF. You can type or paste text into the chart cells.');
+      }
     }
+    desc = desc.replace(/\n[ \t]*(?:what\s+is\s+claimed\s+is|we\s+claim|i\s+claim|the\s+invention\s+claimed\s+is|claims?)\s*:?\s*$/i, '');
     out.description = desc.trim();
     var pm = out.description.match(/\[\d{4}\]/g);
     out.paraCount = pm ? pm.length : 0;
