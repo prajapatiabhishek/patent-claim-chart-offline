@@ -5,6 +5,7 @@
   var BATCH_LINES = 24;
   function modeOf() { return $('o-mode').value; }
   function batchSize() { var m = modeOf(); return m === 'paste' ? 80 : m === 'api' ? BATCH_LINES : 100000; }
+  function free() { return modeOf() === 'smart' || modeOf() === 'meaning'; }
   function strictness() { return Number($('o-min').value) / 100; }
 
   var S = { patents: [], defScope: 'independent', defCustom: '', logo: null, busy: false, ctl: null, sample: undefined, nextId: 1, showChart: false, queue: Promise.resolve() };
@@ -98,6 +99,25 @@
     renderPatents();
   }
 
+  function addPasted(text, target) {
+    var msg = $('num-msg'); msg.textContent = ''; msg.className = 'msg';
+    if (text.replace(/\s/g, '').length < 400) { msg.className = 'msg bad'; msg.textContent = 'That is too short to be a full patent. Copy the whole page with Ctrl+A, then Ctrl+C.'; return false; }
+    var doc = P.parsePasted(text), p = target || S.patents.filter(function (x) { return x.status === 'need' && doc.pubNo && samePub(x.pubNo, doc.pubNo); })[0];
+    if (!doc.claims.length) { msg.className = 'msg bad'; msg.textContent = 'No claims were found in that text. Copy the whole patent page, including the claims.'; return false; }
+    if (!p) { p = newPatent(null, 'Pasted text', 'ready', doc.pubNo || ''); S.patents.push(p); }
+    p.name = 'Pasted text'; useDoc(p, doc, text); p.status = 'ready';
+    if (doc.meta) { Object.keys(doc.meta).forEach(function (k) { p.meta[k] = doc.meta[k]; }); p.metaDone = true; }
+    renderPatents(); updateEstimate();
+    return true;
+  }
+
+  function useDoc(p, doc, text) {
+    p.claims = doc.claims; p.description = doc.description; p.descNorm = P.normSpace(doc.description); p.front = doc.front; p.paraCount = doc.paraCount; p.warnings = doc.warnings.slice();
+    p.descFound = doc.descriptionFound;
+    if (!p.pubNo) p.pubNo = P.extractPubNo(p.name, text);
+    p.ix = null;
+  }
+
   /* same publication, also when the kind code (B2, A1) is missing on one side */
   function samePub(a, b) {
     function base(x) { return P.normPub(x).replace(/[A-Z]\d?$/, ''); }
@@ -118,22 +138,32 @@
     return !bad.length;
   }
 
+  function openPaste(p) { S.pasteFor = p && p.status === 'need' ? p : null; $('txt-box').hidden = false; $('txt-in').focus(); }
+
   function newPatent(f, name, status, no) {
     return { id: S.nextId++, file: f, name: name, status: status, page: 0, pages: 0, pubNo: no, claims: [], scope: 'inherit', custom: '',
         meta: { assignee: '', title: '', filingDate: '', pubDate: '', inventor: '', priority: '', maint: '', abstract: '' }, metaDone: false,
         figure: null, results: {}, errors: [], warnings: [], description: '', descNorm: '', front: '', paraCount: 0 };
   }
 
+  async function readScan(p) {
+    p.status = 'reading'; p.scan = true; p.stop = false; renderPatents();
+    try {
+      var text = await OCR.read(p.file, function (i, n) { p.page = i; p.pages = n; renderPatentStatus(p); }, function () { return p.stop || S.patents.indexOf(p) < 0; });
+      var doc = P.parseDocument(text);
+      useDoc(p, doc, text); p.status = 'ready';
+      p.warnings.unshift('Read from a scan. Letters and numbers can be wrong, so compare every passage with the PDF.');
+    } catch (e) { p.status = 'error'; p.error = (e && e.message) || String(e); }
+    renderPatents(); updateEstimate();
+  }
+
   async function parsePatent(p) {
     try {
       if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Reload the page and try again.');
       var text = await pdfToText(p.file, function (i, n) { p.page = i; p.pages = n; renderPatentStatus(p); });
-      if (text.replace(/\s/g, '').length < 400) throw new Error('This PDF has almost no selectable text. It may be a scan.');
+      if (text.replace(/\s/g, '').length < 400) { p.status = 'scan'; renderPatents(); updateEstimate(); return; }
       var doc = P.parseDocument(text);
-      p.claims = doc.claims; p.description = doc.description; p.descNorm = P.normSpace(doc.description); p.front = doc.front; p.paraCount = doc.paraCount; p.warnings = doc.warnings.slice();
-      p.descFound = doc.descriptionFound;
-      if (!p.pubNo) p.pubNo = P.extractPubNo(p.name, text);
-      if (p.descNorm.length > DESC_MAX) { p.warnings.push('The description is long, so only its first ' + DESC_MAX.toLocaleString() + ' characters are used.'); }
+      useDoc(p, doc, text);
       p.status = 'ready';
     } catch (e) {
       p.status = 'error'; p.error = e && e.message ? e.message : String(e);
@@ -191,10 +221,17 @@
       var card = h('div', { class: 'pc' }, head);
       if (p.status === 'need') {
         var pick = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true, onchange: function (e) { addFiles(e.target.files, p); } });
-        card.appendChild(h('div', { class: 'st', text: 'This page cannot download patents by itself. Open the patent, press "Download PDF" there, then add the file here.' }));
+        card.appendChild(h('div', { class: 'st', text: 'Open the patent on Google Patents. Then either copy the whole page (Ctrl+A, Ctrl+C) and paste it here, or download its PDF and add it.' }));
         card.appendChild(h('div', { class: 'pc-row' },
           h('a', { class: 'btn sm', href: 'https://patents.google.com/patent/' + encodeURIComponent(p.pubNo) + '/en', target: '_blank', rel: 'noopener noreferrer', text: 'Open on Google Patents' }),
-          h('button', { class: 'btn sm pri', type: 'button', text: 'Add its PDF', onclick: function () { pick.click(); } }), pick));
+          h('button', { class: 'btn sm pri', type: 'button', text: 'Paste its text', onclick: function () { openPaste(p); } }),
+          h('button', { class: 'btn sm', type: 'button', text: 'Add its PDF', onclick: function () { pick.click(); } }), pick));
+      }
+      else if (p.status === 'scan') {
+        card.appendChild(h('div', { class: 'st', text: 'This PDF is a scan without selectable text. Reading it takes about 5 to 20 seconds a page, and mistakes are possible. Pasting the text from Google Patents is faster and more accurate.' }));
+        card.appendChild(h('div', { class: 'pc-row' },
+          p.pubNo ? h('a', { class: 'btn sm', href: 'https://patents.google.com/patent/' + encodeURIComponent(p.pubNo) + '/en', target: '_blank', rel: 'noopener noreferrer', text: 'Open on Google Patents' }) : null,
+          h('button', { class: 'btn sm', type: 'button', text: 'Read the scan', onclick: function () { S.queue = S.queue.then(function () { return readScan(p); }); p.status = 'reading'; renderPatents(); } })));
       }
       else if (p.status === 'reading') card.appendChild(h('div', { class: 'st', 'data-st': p.id, text: 'Reading PDF…' }));
       else if (p.status === 'error') card.appendChild(h('div', { class: 'st bad', text: p.error }));
@@ -258,7 +295,7 @@
   function updateEstimate() {
     var n = totalBatches();
 var md = modeOf();
-    $('est').textContent = !n ? '' : md === 'smart' ? 'Free. Runs on your computer.' : md === 'paste' ? n + ' copy and paste step' + (n > 1 ? 's' : '') + '.' : 'About ' + n + ' call' + (n > 1 ? 's' : '') + ' to your AI service.';
+    $('est').textContent = !n ? '' : md === 'smart' ? 'Free. Runs on your computer.' : md === 'meaning' ? 'Free. Runs on your computer. Downloads about 35 MB the first time.' : md === 'paste' ? n + ' copy and paste step' + (n > 1 ? 's' : '') + '.' : 'About ' + n + ' call' + (n > 1 ? 's' : '') + ' to your AI service.';
     $('btn-build').disabled = S.busy || !S.patents.some(function (p) { return p.status === 'ready'; });
     var any = S.patents.some(function (p) { return Object.keys(p.results).length; });
     $('btn-redo').hidden = !any || S.busy;
@@ -304,10 +341,15 @@ var md = modeOf();
   async function runBatch(p, batch, depth) {
     var md = modeOf(), top = Number($('o-top').value) || 3, min = strictness();
     var ix = p.ix || (p.ix = Matcher.index(p.descNorm));
-    if (md === 'smart') {
+    if (md === 'smart' || md === 'meaning') {
+      if (md === 'meaning') {
+        try { await Meaning.prepare(ix, batch.reduce(function (n, c) { return n.concat(c.lines); }, []), function (t) { say((p.pubNo || p.name) + ': ' + t); }); }
+        catch (e) { stopCheck(); e.meaning = true; throw e; }
+        stopCheck();
+      }
       batch.forEach(function (c) {
         var arr = p.results[c.no] = p.results[c.no] || [];
-        for (var i = 0; i < c.lines.length; i++) if (!arr[i] || arr[i].edited == null) arr[i] = Matcher.matchLine(ix, c.lines[i], { top: top, min: min });
+        for (var i = 0; i < c.lines.length; i++) if (!arr[i] || arr[i].edited == null) arr[i] = Matcher.matchLine(ix, c.lines[i], { top: top, min: min, sim: md === 'meaning' ? ix.sim : null });
       });
       stopCheck(); await tick(); return;
     }
@@ -385,6 +427,7 @@ var md = modeOf();
     } catch (e) {
       var c = e && e.code;
       if (c === 'cancelled') say('Stopped. Lines already built are kept. Press Build to continue where you left off.');
+      else if (e && e.meaning) say(e.message + ' You can use "Free smart matching" instead.', 'bad');
       else if (e && e.fatal) say('The AI service refused or could not be reached (' + e.message + '). Check the key, the address and your internet, then press Build to continue.', 'bad');
       else say('Stopped by an error' + (e && e.message ? ': ' + e.message : '') + '. Lines already built are kept.', 'bad');
     } finally {
@@ -416,6 +459,18 @@ var md = modeOf();
     });
     el.appendChild(document.createTextNode(text.slice(at)));
     return el;
+  }
+
+  function support(p, r, line, text) {
+    if (!text.trim()) return null;
+    var list = Matcher.support(p.ix, line, text, r.meaning && p.ix.simText); if (list.length < 2) return null;
+    var ok = list.filter(function (s) { return s.state === 'yes'; }).length;
+    return h('details', { class: 'sup', open: r.supOpen !== false && ok < list.length, ontoggle: function (e) { r.supOpen = e.target.open; } },
+      h('summary', { text: 'Support check: ' + ok + ' of ' + list.length + ' parts covered' }),
+      list.map(function (s) {
+        return h('div', { class: 'sp ' + s.state }, h('b', { text: s.state === 'yes' ? 'Yes' : s.state === 'part' ? 'Partly' : 'No' }),
+          h('span', null, s.text, h('small', { text: (s.state !== 'no' && s.label ? ' ' + s.label : '') + (s.byMeaning && s.state !== 'no' ? ' by meaning' : '') + (s.state !== 'yes' && s.lack.length ? ' missing: ' + s.lack.join(', ') : '') })));
+      }));
   }
 
   function suggestions(p, r, line) {
@@ -494,9 +549,14 @@ var md = modeOf();
           mn.appendChild(mean);
           if (r && r.edited == null && !S.busy) {
             if (!r.items.length) mn.appendChild(h('div', { class: 'note', text: r.more && r.more.length ? 'No strong match. See the suggestions below.' : 'No match in the description.' }));
-            else if (r.free) mn.appendChild(h('div', { class: 'note', text: 'Match: ' + r.items.map(function (it) { return level(it.cov) + ' (' + it.cov + '%)'; }).join(', ') + (r.items.length > 1 && r.total ? '. Together ' + r.total + '%' : '') }));
+            else if (r.free && Matcher.splitParts(ln).length < 2) mn.appendChild(h('div', { class: 'note', text: 'Match: ' + r.items.map(function (it) { return level(it.cov) + ' (' + it.cov + '%)'; }).join(', ') }));
             if (r.missing && r.missing.length) mn.appendChild(h('div', { class: 'note bad', text: 'Not found in the description: ' + r.missing.join(', ') }));
             if (r.dropped) mn.appendChild(h('div', { class: 'note', text: r.dropped + ' passage' + (r.dropped > 1 ? 's' : '') + ' removed, not word for word.' }));
+          }
+          if (r && !S.busy && p.ix) {
+            var chk = h('div'); mn.appendChild(chk);
+            var redo = function () { chk.textContent = ''; var el = support(p, r, ln, descText(r)); if (el) chk.appendChild(el); };
+            redo(); mean.addEventListener('blur', redo);
           }
           if (r && r.more && r.more.length) mn.appendChild(suggestions(p, r, ln));
           tr.appendChild(mn);
@@ -571,14 +631,22 @@ var md = modeOf();
     function saveApi() { try { if ($('api-rem').checked) localStorage.setItem('ccb_api', JSON.stringify({ prov: prov.value, model: $('api-model').value, base: $('api-base').value, key: $('api-key').value })); else localStorage.removeItem('ccb_api'); } catch (e) {} }
     ['api-prov', 'api-model', 'api-base', 'api-key', 'api-rem'].forEach(function (id) { $(id).addEventListener('change', saveApi); });
     $('o-mode').addEventListener('change', function () {
-      $('api-box').hidden = modeOf() !== 'api'; $('paste-help').hidden = modeOf() !== 'paste'; $('set-smart').hidden = modeOf() !== 'smart'; updateEstimate();
+      $('api-box').hidden = modeOf() !== 'api'; $('paste-help').hidden = modeOf() !== 'paste'; $('set-smart').hidden = modeOf() !== 'smart' && modeOf() !== 'meaning'; $('mean-help').hidden = modeOf() !== 'meaning'; updateEstimate(); if (free()) rematch();
     });
     $('o-mark').addEventListener('change', renderChart);
     function rematch() {
-      if (S.busy || modeOf() !== 'smart' || !S.showChart) return;
+      if (S.busy || !free() || !S.showChart) return;
       S.patents.forEach(function (p) { Object.keys(p.results).forEach(function (no) { p.results[no] = p.results[no].map(function (r) { return r && r.edited != null ? r : undefined; }); }); });
       build();
     }
+    try { $('o-syn').value = localStorage.getItem('ccb_syn') || ''; } catch (e) {}
+    Matcher.setUser($('o-syn').value);
+    $('o-syn').addEventListener('change', function () {
+      var n = Matcher.setUser($('o-syn').value); $('syn-msg').textContent = $('o-syn').value.trim() ? n + ' group' + (n === 1 ? '' : 's') + ' saved in this browser.' : '';
+      try { localStorage.setItem('ccb_syn', $('o-syn').value); } catch (e) {}
+      S.patents.forEach(function (p) { var o = p.ix; if (!o) return; p.ix = Matcher.index(p.descNorm); if (o.vec) { p.ix.vec = o.vec; p.ix.parts = o.parts; } });
+      rematch();
+    });
     $('o-min').addEventListener('change', rematch); $('o-top').addEventListener('change', rematch);
 
     var drop = $('drop'), fi = $('file-pdf');
@@ -599,9 +667,12 @@ var md = modeOf();
     });
     $('btn-logo-x').addEventListener('click', function () { S.logo = null; $('logo-prev').hidden = true; $('btn-logo-x').hidden = true; renderChart(); });
 
+    $('btn-paste').addEventListener('click', function () { openPaste(null); });
+    $('txt-cancel').addEventListener('click', function () { $('txt-box').hidden = true; });
+    $('txt-add').addEventListener('click', function () { if (addPasted($('txt-in').value, S.pasteFor)) { $('txt-in').value = ''; $('txt-box').hidden = true; } });
     $('num-form').addEventListener('submit', function (e) { e.preventDefault(); if (addNumbers($('in-num').value)) $('in-num').value = ''; });
     $('btn-build').addEventListener('click', build);
-    $('btn-stop').addEventListener('click', function () { if (S.ctl) S.ctl.abort(); });
+    $('btn-stop').addEventListener('click', function () { if (S.ctl) S.ctl.abort(); if (modeOf() === 'meaning') Meaning.stop(); });
     $('btn-redo').addEventListener('click', function () {
       S.patents.forEach(function (p) { p.results = {}; p.metaDone = false; p.errors = []; });
       updateEstimate(); build();

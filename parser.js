@@ -194,6 +194,39 @@
     return out;
   }
 
+  /* Text copied from a Google Patents page (Ctrl+A, Ctrl+C), or any patent text with the usual headings. */
+  function parsePasted(raw) {
+    var t = String(raw || '').replace(/\r/g, '').replace(/\u00a0/g, ' ');
+    var cm = /^[ \t]*Claims[ \t]*\((\d+)\)[ \t]*$/im.exec(t), dm = /^[ \t]*Description[ \t]*$/im.exec(t);
+    if (!cm || !dm) { var plain = parseDocument(t); plain.pubNo = extractPubNo('', t); return plain; }
+    var END = /^[ \t]*(?:Patent Citations|Family Cites|Family To Family|Cited By|Similar Documents|Priority Applications|Applications Claiming|Applications [Cc]iting|Publications|Family ID|Legal Events|Concepts|Images)\b.*$/m;
+    function block(from) {
+      var rest = t.slice(from), e = END.exec(rest), stop = e ? e.index : rest.length;
+      var other = from > cm.index + cm[0].length - 1 && from < dm.index ? dm.index - from : from < cm.index ? cm.index - from : stop;
+      return rest.slice(0, Math.min(stop, other));
+    }
+    var n = Number(cm[1]), lines = block(cm.index + cm[0].length).split('\n').map(function (l) { return l.trim(); })
+      .filter(function (l) { return l && !/^(?:Hide|Show) Dependent|^What is claimed|^(?:We|I) claim|^translated from$/i.test(l); });
+    var claims = [], cur = null, numbered = lines.filter(function (l) { return /^\d{1,3}\s*\.\s*\S/.test(l); }).length >= Math.max(1, n * 0.6);
+    lines.forEach(function (l) {
+      var nm = /^(\d{1,3})\s*\.\s*(\S.*)$/.exec(l);
+      if (numbered ? nm && Number(nm[1]) === claims.length + 1 : !cur || /\.$/.test(cur[cur.length - 1])) { cur = [numbered ? nm[2] : l]; claims.push(cur); }
+      else if (cur) cur.push(l);
+    });
+    var body = block(dm.index + dm[0].length).replace(/^[ \t]*(\[\d{4}\])[ \t]*\n/gm, '$1 ');
+    var out = parseDocument(body + '\nClaims\n' + claims.map(function (c, i) { return (i + 1) + '. ' + c.join('\n'); }).join('\n') + '\n');
+    if (claims.length !== n) out.warnings.push('Google Patents lists ' + n + ' claims, but ' + claims.length + ' were read. Check the claim numbers.');
+    var head = t.slice(0, Math.min(cm.index, dm.index)), one = function (re) { var x = re.exec(head) || re.exec(t); return x ? x[1].replace(/\s*\n\s*/g, ' ').trim() : ''; };
+    out.pubNo = extractPubNo('', (/\b((?:US|EP|WO|CN|JP|KR|GB|DE|FR|CA|AU|IN)\d{5,13}[A-C]\d?)\b/.exec(head) || [''])[0]) || extractPubNo('', head);
+    var pn = (/\b(?:US|EP|WO|CN|JP|KR|GB|DE|FR|CA|AU|IN)\d{5,13}[A-C]\d?\b/.exec(head) || [out.pubNo])[0]; if (pn) out.pubNo = pn;
+    out.meta = {
+      title: one(/(?:^|\n)[ \t]*([^\n]{4,250})\n+[ \t]*Abstract[ \t]*\n/), abstract: one(/\n[ \t]*Abstract[ \t]*\n+([\s\S]+?)\n[ \t]*(?:Images|Classifications|Description)\b/),
+      assignee: one(/(?:Current|Original) Assignee[ \t]*\n*[ \t]*(?:The listed assignees[^\n]*\n)?([^\n]+)/), inventor: one(/Inventor[ \t]*\n*([\s\S]{3,400}?)[ \t\n]*(?:Current|Original) Assignee/),
+      filingDate: one(/(\d{4}-\d\d-\d\d)\s*Application filed by/), pubDate: pn ? one(new RegExp('(\\d{4}-\\d\\d-\\d\\d)\\s*Publication of ' + pn)) : '', priority: one(/(\d{4}-\d\d-\d\d)\s*Priority to/)
+    };
+    return out;
+  }
+
   function parseSelection(str) {
     var set = {};
     String(str || '').split(/[,;\s]+/).forEach(function (tok) {
@@ -294,7 +327,7 @@
 
   var api = {
     normSpace: normSpace, verifyExcerpt: verifyExcerpt, verifyField: verifyField,
-    stripNoise: stripNoise, normPub: normPub, extractPubNo: extractPubNo, parseDocument: parseDocument,
+    stripNoise: stripNoise, normPub: normPub, extractPubNo: extractPubNo, parsePasted: parsePasted, parseDocument: parseDocument,
     splitLines: splitLines, parseSelection: parseSelection, compactRanges: compactRanges,
     selectClaims: selectClaims, scopeLabel: scopeLabel, chainContext: chainContext,
     makeBatches: makeBatches, extractJson: extractJson

@@ -37,6 +37,30 @@
   });
   function groupsOf(s) { return GROUPS.get(s) || []; }
 
+  /* the user's own synonyms: "imaging core = transducer, sensor head", one group per line */
+  var USER = [];
+  function setUser(text) {
+    USER = String(text || '').split('\n').map(function (line) {
+      return line.split(/[=,;]/).map(function (x) { return tokens(x).map(function (t) { return t.s; }); }).filter(function (x) { return x.length; });
+    }).filter(function (g) { return g.length > 1; });
+    return USER.length;
+  }
+  function seqOf(ts) { return ' ' + ts.map(function (t) { return t.s; }).join(' ') + ' '; }
+  /* adds the user groups to the words of a line that belong to one of their phrases */
+  function annotate(ts) {
+    var seq = seqOf(ts);
+    USER.forEach(function (g, gi) {
+      g.forEach(function (ph) {
+        if (seq.indexOf(' ' + ph.join(' ') + ' ') < 0) return;
+        for (var i = 0; i + ph.length <= ts.length; i++) {
+          if (ph.every(function (s, k) { return ts[i + k].s === s; })) for (var k = 0; k < ph.length; k++) (ts[i + k].extra = ts[i + k].extra || []).push('u' + gi);
+        }
+      });
+    });
+    return ts;
+  }
+  function allGroups(t) { return t.extra ? groupsOf(t.s).concat(t.extra) : groupsOf(t.s); }
+
   /* important words with their position in the text */
   function tokens(text) {
     var out = [], re = /[A-Za-z][A-Za-z-]*/g, m;
@@ -124,6 +148,8 @@
       u.tf.set(t.s, (u.tf.get(t.s) || 0) + 1); u.len++; u.seq += t.s + ' ';
       groupsOf(t.s).forEach(function (g) { u.g.add(g); });
     });
+    USER.forEach(function (g, gi) { if (g.some(function (ph) { return u.seq.indexOf(' ' + ph.join(' ') + ' ') >= 0; })) u.g.add('u' + gi); });
+    u.neg = u.len < 25 && /\b(?:not|never|cannot|without)\b/i.test(u.text);
     u.nums = new Set(u.text.match(/\b\d{1,4}[A-Za-z]?\b/g) || []);
     return u;
   }
@@ -149,14 +175,15 @@
     return { sents: sents, units: units, avg: avg, elements: readElements(sents), cache: new Map() };
   }
 
-  function share(u, t) { return groupsOf(t.s).some(function (g) { return u.g.has(g); }); }
+  function share(u, t) { return allGroups(t).some(function (g) { return u.g.has(g); }); }
   function weight(ix, t) {
-    if (ix.cache.has(t.s)) return ix.cache.get(t.s);
+    var key = t.s + (t.extra || '');
+    if (ix.cache.has(key)) return ix.cache.get(key);
     var exact = 0, any = 0;
     ix.sents.forEach(function (s) { if (s.tf.has(t.s)) { exact++; any++; } else if (share(s, t)) any++; });
     var N = ix.sents.length || 1, d = exact || any;
     var r = { idf: (Math.log(1 + (N - d + 0.5) / (d + 0.5)) + 0.25) * (WEAKS.has(t.s) ? 0.5 : 1), found: any > 0 };
-    ix.cache.set(t.s, r); return r;
+    ix.cache.set(key, r); return r;
   }
 
   /* one-word names that mean little without the word before them */
@@ -182,77 +209,134 @@
     }).map(function (x) { return x.e; });
   }
 
-  /* opts.top passages, opts.min share of the line's important words (0..1), opts.more suggestions */
+  /* Cut a long claim line into its separate ideas. Every part is an exact piece of the claim. */
+  function splitParts(line) {
+    var text = claimText(line).trim();
+    if (new Set(tokens(text).map(function (t) { return t.s; })).size < 9) return [text];
+    var re = /,\s+(?:and\s+)?(?:that|which|wherein|where|the|an?|setting|\w+ing)\b|,\s+and\s+|\s+(?:which|that)\s+(?:is|are|has|have|contains?|includes?|comprises?|holds?|supports?|reconstructs?)\b|\s+(?:provided|equipped|fitted)\s+with\b|\s+when\s+|\s+while\s+|\s+in\s+a\s+state\s+(?:where|in\s+which)\b|\s+based\s+on\b|\s+such\s+that\b|\s+so\s+(?:as\s+to|that)\b|\s+(?:configured|adapted|arranged|operable)\s+to\b|\s+by\s+(?=\w+ing\b)|\s+and\s+(?=(?:\w+ing|an?|is|are)\s)|\s+toward\s+/gi;
+    var cuts = [0], m;
+    while ((m = re.exec(text))) {
+      var before = text.slice(cuts[cuts.length - 1], m.index);
+      /* keep "between A and B" together */
+      if (/^\s+and\s/i.test(m[0]) && /\bbetween\b(?!.*\band\b)/i.test(before)) continue;
+      cuts.push(m.index);
+    }
+    cuts.push(text.length);
+    var out = [], carry = '';
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      carry += text.slice(cuts[i], cuts[i + 1]);
+      if (tokens(carry).length >= 3) { out.push(carry); carry = ''; }
+    }
+    if (carry) { if (out.length && tokens(carry).length < 3) out[out.length - 1] += carry; else out.push(carry); }
+    return out.map(function (s) { return s.replace(/^[\s,;]+(?:and\s+(?=\w))?|[\s,;:]+$/g, '').replace(/[,;:]?\s+and$/, ''); }).filter(function (s) { return tokens(s).length; });
+  }
+
+  function prepare(ix, line) {
+    var all = annotate(tokens(claimText(line))), seen = {}, qs = all.filter(function (t) { if (seen[t.s]) return false; seen[t.s] = 1; return true; });
+    var ws = qs.map(function (t) { return weight(ix, t); });
+    return { all: all, qs: qs, ws: ws, neg: /\b(?:not|never|cannot|without|non)\b/i.test(line), total: ws.reduce(function (n, w) { return n + w.idf; }, 0) || 1 };
+  }
+  function has(u, t) { return u.tf.has(t.s) ? 1 : share(u, t) ? 0.7 : 0; }
+  function coverOf(q, u) { return q.qs.reduce(function (n, t, k) { return n + q.ws[k].idf * has(u, t); }, 0) / q.total * (u.neg && !q.neg ? 0.6 : 1); }
+  /* similarity from the language model, put on the same 0 to 1 scale as word cover */
+  function simCover(s) { return Math.max(0, Math.min(0.95, (s - 0.25) / 0.5)); }
+
+  /* opts.top passages, opts.min share of the important words (0..1), opts.more suggestions,
+     opts.sim(partText, sentenceIndex) optional similarity from the language model */
   function matchLine(ix, line, opts) {
     opts = opts || {};
-    var top = opts.top || 3, min = opts.min == null ? 0.5 : opts.min, more = opts.more == null ? 4 : opts.more;
-    var seen = {}, all = tokens(claimText(line)), qs = all.filter(function (t) { if (seen[t.s]) return false; seen[t.s] = 1; return true; });
-    var els = elementsIn(ix, line), empty = { items: [], more: [], missing: [], dropped: 0, edited: null, free: true };
-    if (!qs.length) return empty;
-    var ws = qs.map(function (t) { return weight(ix, t); }), total = ws.reduce(function (n, w) { return n + w.idf; }, 0);
-    /* a long claim line is rarely covered by one sentence, so it needs a lower share and more passages */
-    var long = Math.max(0.55, Math.min(1, Math.sqrt(9 / qs.length)));
-    min *= long; if (long < 0.8 && top > 1) top++;
+    var top = opts.top || 3, min = opts.min == null ? 0.5 : opts.min, more = opts.more == null ? 4 : opts.more, sim = opts.sim;
+    var Q = prepare(ix, line), els = elementsIn(ix, line);
+    if (!Q.qs.length) return { items: [], more: [], missing: [], dropped: 0, edited: null, free: true };
+    var texts = splitParts(line), parts = texts.map(function (t) { return prepare(ix, t); }), many = parts.length > 1;
     var pairs = [];
-    for (var i = 0; i + 1 < all.length; i++) pairs.push(' ' + all[i].s + ' ' + all[i + 1].s + ' ');
+    for (var i = 0; i + 1 < Q.all.length; i++) pairs.push(' ' + Q.all[i].s + ' ' + Q.all[i + 1].s + ' ');
 
     var scored = [];
     ix.units.forEach(function (u) {
-      var cov = 0, bm = 0, has = [];
-      qs.forEach(function (t, k) {
-        var f = u.tf.get(t.s), part = f ? 1 : share(u, t) ? 0.7 : 0;
-        if (!part) return;
-        has[k] = part; cov += ws[k].idf * part; f = f || 1;
-        bm += ws[k].idf * part * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * u.len / ix.avg));
+      var bm = 0, cov = 0;
+      Q.qs.forEach(function (t, k) {
+        var part = has(u, t); if (!part) return;
+        var f = u.tf.get(t.s) || 1; cov += Q.ws[k].idf * part;
+        bm += Q.ws[k].idf * part * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * u.len / ix.avg));
       });
-      if (!cov) return;
-      cov /= total;
-      var phrase = pairs.length ? pairs.filter(function (b) { return u.seq.indexOf(b) >= 0; }).length / pairs.length : 0;
-      var num = els.length ? els.filter(function (e) { return u.nums.has(e.num); }).length / els.length : 0;
-      scored.push({ u: u, has: has, cov: cov, bm: bm, score: 0, phrase: phrase, num: num });
+      cov /= Q.total;
+      var meaning = 0, pc = parts.map(function (q, pi) {
+        var c = coverOf(q, u);
+        if (sim) { var s = simCover(Math.max(sim(texts[pi], u.first), u.last !== u.first ? sim(texts[pi], u.last) : 0)); if (u.neg && !q.neg) s *= 0.6; meaning = Math.max(meaning, s); c = Math.max(c, 0.65 * s + 0.35 * c); }
+        return c;
+      });
+      if (!cov && !meaning) return;
+      scored.push({ u: u, cov: many ? cov : Math.max(cov, pc[0]), bm: bm, pc: pc, score: 0, best: Math.max.apply(null, pc),
+        phrase: pairs.length ? pairs.filter(function (b) { return u.seq.indexOf(b) >= 0; }).length / pairs.length : 0,
+        num: els.length ? els.filter(function (e) { return u.nums.has(e.num); }).length / els.length : 0 });
     });
-    var maxbm = scored.reduce(function (m, x) { return Math.max(m, x.bm); }, 1e-9), single = {};
+    var maxbm = scored.reduce(function (n, x) { return Math.max(n, x.bm); }, 1e-9), single = {};
+    var wp = parts.map(function (q) { return Math.sqrt(q.total); }), wsum = wp.reduce(function (a, b) { return a + b; }, 0);
     scored.forEach(function (x) {
-      x.score = long < 0.8 ? 0.5 * x.cov + 0.12 * (x.bm / maxbm) + 0.13 * x.phrase + 0.25 * x.num
-        : 0.6 * x.cov + 0.15 * (x.bm / maxbm) + 0.12 * x.phrase + 0.13 * x.num;
-      if (!x.u.pair) single[x.u.first] = x.cov;
+      x.score = 0.6 * x.cov + 0.15 * (x.bm / maxbm) + 0.12 * x.phrase + 0.13 * x.num;
+      if (!x.u.pair) single[x.u.first] = x;
     });
     /* a pair of sentences must add something that neither sentence has alone */
-    scored = scored.filter(function (x) { return !x.u.pair || x.cov - Math.max(single[x.u.first] || 0, single[x.u.last] || 0) >= 0.18; });
+    scored = scored.filter(function (x) {
+      if (!x.u.pair) return true;
+      var a = single[x.u.first], b = single[x.u.last];
+      return x.cov - Math.max(a ? a.cov : 0, b ? b.cov : 0) >= (many ? 0.12 : 0.18);
+    });
     scored.sort(function (a, b) { return b.score - a.score || a.u.first - b.u.first; });
 
-    var picked = [], rest = [], used = [];
+    var picked = [], rest = [], used = [], got = parts.map(function () { return 0; });
     function overlaps(x) { return used.some(function (y) { return x.u.first <= y.u.last && y.u.first <= x.u.last; }); }
-    function item(x) { return { text: x.u.text, label: x.u.label, cov: Math.min(100, Math.round(x.cov * 100)) }; }
-    /* best passage first, then the ones that add claim words not covered yet */
-    var got = [];
-    function gain(x) { return qs.reduce(function (n, t, k) { return n + ws[k].idf * Math.max(0, (x.has[k] || 0) - (got[k] || 0)); }, 0) / total; }
-    while (picked.length < top) {
+    function item(x) { return { text: x.u.text, label: x.u.label, cov: Math.min(100, Math.round((many ? x.best : x.cov) * 100)) }; }
+    /* a part counts only once it is reasonably covered */
+    function worth(c) { return c >= min ? c : c * 0.4; }
+    function gain(x) { return parts.reduce(function (n, q, k) { return n + wp[k] * Math.max(0, worth(x.pc[k]) - worth(got[k])); }, 0) / wsum; }
+    var limit = many ? Math.min(6, top + Math.ceil(parts.length / 2) - 1) : top;
+    while (picked.length < limit) {
       var best = null, bv = 0;
       scored.forEach(function (x) {
-        if (x.cov < min || overlaps(x) || (picked.length && x.score < (picked.length > 1 ? 0.8 : 0.6) * picked[0].score)) return;
-        var g = gain(x), v = x.score + (long < 0.8 ? 0.4 : 0.8) * g;
-        if (picked.length && g < 0.04 && x.score < 0.9 * picked[0].score) return;
+        if (overlaps(x)) return;
+        var g = gain(x);
+        if (many) { if (x.best < min || g < 0.05) return; }
+        else if (x.cov < min || (picked.length && (x.score < 0.7 * picked[0].score || (g < 0.04 && x.score < 0.9 * picked[0].score)))) return;
+        var v = many ? g + 0.45 * x.score : x.score + 0.5 * g;
         if (v > bv) { bv = v; best = x; }
       });
       if (!best) break;
       picked.push(best); used.push(best);
-      best.has.forEach(function (v, k) { got[k] = Math.max(got[k] || 0, v || 0); });
+      best.pc.forEach(function (c, k) { got[k] = Math.max(got[k], c); });
     }
     scored.forEach(function (x) {
-      if (rest.length >= more || x.cov < 0.2 || overlaps(x)) return;
+      if (rest.length >= more || Math.max(x.cov, 0.5 * x.best) < 0.2 || overlaps(x)) return;
       rest.push(x); used.push(x);
     });
-    return { total: Math.min(100, Math.round(qs.reduce(function (n, t, k) { return n + ws[k].idf * (got[k] || 0); }, 0) / total * 100)), items: picked.map(item), more: rest.map(item), dropped: 0, edited: null, free: true,
-      missing: qs.filter(function (t, k) { return !ws[k].found; }).map(function (t) { return t.raw; }) };
+    return { items: picked.map(item), more: rest.map(item), dropped: 0, edited: null, free: true, meaning: !!sim,
+      missing: Q.qs.filter(function (t, k) { return !Q.ws[k].found; }).map(function (t) { return t.raw; }) };
+  }
+
+  /* Support check: how well does the text in the description cell cover each part of the claim line?
+     Works on whatever is in the cell, also after editing. sim(partText, passage) is optional. */
+  function support(ix, line, cellText, sim) {
+    var passages = String(cellText || '').split(/\n+/).filter(function (s) { return s.trim(); }).map(function (s) {
+      var u = profile({ text: s }), l = s.match(/^\s*(\[\d{4}\])/); u.label = l ? l[1] : ''; return u;
+    });
+    return splitParts(line).map(function (text) {
+      var q = prepare(ix, text), best = 0, label = '', byMeaning = false;
+      passages.forEach(function (u) {
+        var c = coverOf(q, u), s = sim ? simCover(sim(text, u.text)) : 0, v = Math.max(c, s);
+        if (v > best) { best = v; label = u.label; byMeaning = s > c; }
+      });
+      var lack = q.qs.filter(function (t) { return !passages.some(function (u) { return has(u, t); }); }).map(function (t) { return t.raw; });
+      return { text: text, share: Math.round(best * 100), label: label, byMeaning: byMeaning, lack: lack, state: best >= 0.6 ? 'yes' : best >= 0.35 ? 'part' : 'no' };
+    });
   }
 
   /* where to highlight inside a passage: words that match the claim line, and numerals of the parts it names */
   function marks(ix, line, text) {
-    var q = tokens(claimText(line)), els = elementsIn(ix, line), out = [];
-    tokens(text).forEach(function (t) {
+    var q = annotate(tokens(claimText(line))), els = elementsIn(ix, line), out = [];
+    annotate(tokens(text)).forEach(function (t) {
       var exact = q.some(function (x) { return x.s === t.s; });
-      if (exact || q.some(function (x) { return groupsOf(x.s).some(function (g) { return groupsOf(t.s).indexOf(g) >= 0; }); })) out.push({ at: t.at, end: t.end, kind: exact ? 'w' : 's' });
+      if (exact || q.some(function (x) { return allGroups(x).some(function (g) { return allGroups(t).indexOf(g) >= 0; }); })) out.push({ at: t.at, end: t.end, kind: exact ? 'w' : 's' });
     });
     els.forEach(function (e) {
       var re = new RegExp('\\b' + e.num + '\\b', 'g'), m;
@@ -278,6 +362,6 @@
       inventor: grab(['72', '75']), earliest_priority: grab(['60', '30', '63']), abstract: a.length <= 2000 ? a : '' };
   }
 
-  root.Matcher = { index: index, matchLine: matchLine, elementsIn: elementsIn, marks: marks, meta: meta, splitSentences: splitSentences };
+  root.Matcher = { index: index, matchLine: matchLine, elementsIn: elementsIn, marks: marks, meta: meta, splitParts: splitParts, support: support, setUser: setUser, splitSentences: splitSentences };
   if (typeof module !== 'undefined') module.exports = root.Matcher;
 })(typeof window !== 'undefined' ? window : globalThis);

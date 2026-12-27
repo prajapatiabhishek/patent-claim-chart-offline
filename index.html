@@ -24,6 +24,7 @@ a.btn{text-decoration:none;color:inherit;display:inline-block}
 select,textarea,input[type=password]{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:6px 9px;max-width:100%}
 .apig{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-top:10px}.apig select,.apig input{width:100%}
 .checks{display:grid;gap:6px;margin-top:14px}.checks label{display:flex;gap:7px;align-items:center}
+#txt-in{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:8px 9px;font:inherit}
 .guide ol{margin:6px 0 0 18px;padding:0}.guide li{margin:5px 0}
 </style>
 </head>
@@ -88,13 +89,19 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   </style>
   <section class="card" aria-labelledby="h-pat">
     <h2 id="h-pat">1. Add patents <span id="pat-count" style="font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
-    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add patent PDFs"><b>Drop patent PDFs here, or click to choose</b><span class="hint">One or several. They need selectable text, not scanned images.</span></div>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add patent PDFs"><b>Drop patent PDFs here, or click to choose</b><span class="hint">One or several.</span></div>
     <input type="file" id="file-pdf" accept="application/pdf,.pdf" multiple hidden>
     <form id="num-form" class="numrow">
       <label class="hint" for="in-num">or enter patent number</label>
       <input type="text" id="in-num" placeholder="US11123143B2" autocomplete="off">
       <button class="btn" type="submit">Add</button>
+      <button class="btn" id="btn-paste" type="button">Paste patent text</button>
     </form>
+    <div id="txt-box" hidden>
+      <p class="tip" style="margin-top:10px">On the patent's Google Patents page press Ctrl+A, then Ctrl+C, and paste here. This avoids PDF reading mistakes.</p>
+      <textarea id="txt-in" rows="6" aria-label="Patent text" placeholder="Paste the whole patent page here"></textarea>
+      <div class="bar" style="margin-top:8px"><button class="btn pri" id="txt-add" type="button">Add this patent</button><button class="btn" id="txt-cancel" type="button">Cancel</button></div>
+    </div>
     <div class="msg" id="num-msg" role="status" aria-live="polite"></div>
     <div id="plist"></div>
   </section>
@@ -167,15 +174,22 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
         <label class="f" for="o-top">Most passages per claim line</label>
         <select id="o-top"><option>1</option><option selected>2</option><option>3</option><option>5</option></select>
       </div>
+      <div class="set">
+        <label class="f" for="o-syn">Your own synonyms</label>
+        <textarea id="o-syn" rows="3" style="width:100%" placeholder="imaging core = transducer, sensor head"></textarea>
+        <p class="tip" style="margin-top:4px">One group per line. <span id="syn-msg"></span></p>
+      </div>
       <div class="checks"><label><input type="checkbox" id="o-mark" checked> Highlight matching words on screen</label></div>
     </div>
     <div class="set">
       <label class="f" for="o-mode">Matching method</label>
       <select id="o-mode">
         <option value="smart">Free smart matching (recommended)</option>
+        <option value="meaning">Free matching by meaning (slower, finds different wording)</option>
         <option value="paste">Copy and paste with my own chatbot, such as ChatGPT</option>
         <option value="api">My own API key, or Ollama on this computer</option>
       </select>
+      <p class="tip" id="mean-help" hidden>A small language model runs on your computer and scores every sentence. It downloads about 35 MB once. Nothing is sent anywhere, and the text shown is still the patent's own.</p>
       <p class="tip" id="paste-help" hidden>Press Build to get a prompt. Paste it into your chatbot, then paste the reply back. Only word for word patent text is kept.</p>
       <div id="api-box" hidden>
         <div class="apig">
@@ -191,12 +205,12 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   </details>
   <details class="more card guide"><summary>How it works</summary>
     <ol>
-      <li><b>Add patents.</b> Drop the PDFs. If you only have the number, enter it, open the patent from the link shown, download its PDF and add it.</li>
+      <li><b>Add patents.</b> Drop the PDFs. Or enter the number, open it on Google Patents, copy the whole page and paste it here.</li>
       <li><b>Build.</b> Each claim is split into lines. Every line is compared with the Detailed Description by word, by word family (insert, inserting) and by common patent synonyms (hold, retain, secure).</li>
-      <li><b>Check.</b> Read the passages, open "More suggestions" to add another one, or click a cell to edit it. Part names and numbers, such as "cone 20, FIG. 2", appear under each claim line.</li>
+      <li><b>Check.</b> Long claim lines are cut into parts, and the support check shows which parts the passages cover. Read the passages, open "More suggestions" to add another one, or click a cell to edit it. Part names and numbers, such as "cone 20, FIG. 2", appear under each claim line.</li>
       <li><b>Download</b> the Word file. Highlights, notes and suggestions stay on screen only.</li>
     </ol>
-    <p class="tip">The percentage shows how many of the claim line's important words appear in the passage. Synonyms count a little less than exact words. Always read the passage: the right words do not always mean the claim is supported.</p>
+    <p class="tip">Scanned PDFs can be read too, but slowly and with possible mistakes. The percentage shows how many of the claim line's important words appear in the passage. Synonyms count a little less than exact words. Always read the passage: the right words do not always mean the claim is supported.</p>
   </details>
 
   <style>
@@ -232,6 +246,8 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   .paper details summary{font:500 12px var(--sans);color:#1d4f7c;cursor:pointer;margin-top:6px}
   .paper .sg{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;border-top:1px solid #ddd;padding:6px 0;margin-top:4px;color:#333}
   .paper .sg .btn{background:#fff;color:#111;border-color:#bbb;font-family:var(--sans)}
+  .paper .sp{display:flex;gap:8px;font:12.5px/1.45 var(--sans);padding:3px 0;color:#333}.paper .sp b{flex:none;width:44px;font-weight:600;color:#1f6b3a}
+  .paper .sp.part b{color:#8a5a00}.paper .sp.no b{color:#a12626}.paper .sp small{color:#777;font-size:12px}
   .paper .nums{margin-top:12px}.paper .nums table{margin-top:8px}
   .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:8px}.legend mark{color:#111;border-radius:2px;padding:0 4px;background:#fff0a8}.legend mark.s{background:#dcebfa}.legend mark.n{background:#d5f0dc}
   .pv-sep{height:26px}
@@ -252,10 +268,12 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
 <script src="vendor/docx.umd.js"></script>
 <script src="vendor/jszip.min.js"></script>
 <script src="thesaurus.js?v=f53cb16d"></script>
-<script src="matcher.js?v=0f68cb0d"></script>
-<script src="parser.js?v=aa7cf5b0"></script>
+<script src="matcher.js?v=5ae922ec"></script>
+<script src="parser.js?v=dfa5fba1"></script>
+<script src="meaning.js?v=32ba7ffb"></script>
+<script src="ocr.js?v=e4848a87"></script>
 <script src="llm.js?v=1bc6da29"></script>
 <script src="docxgen.js?v=563b1ce8"></script>
-<script src="app.js?v=a5004519"></script>
+<script src="app.js?v=cfc4d2a2"></script>
 </body>
 </html>
