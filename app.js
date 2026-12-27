@@ -403,8 +403,8 @@
           mean.style.whiteSpace = 'pre-wrap';
           edit(mean, null, function (v) { ensure().edited = v; });
           mn.appendChild(mean);
-          if (r && r.edited == null && !r.items.length) mn.appendChild(h('span', { class: 'lvl none', text: 'no exact match found' }));
-          if (r && r.edited == null && r.items.length) mn.appendChild(h('span', { class: 'lvl', title: 'Shown on screen only', text: 'matched: ' + r.items.map(function (it) { return it.cov + '%'; }).join(', ') + ' of claim words' }));
+          if (r && r.edited == null && !r.items.length) mn.appendChild(h('span', { class: 'lvl none', text: S.busy ? '' : 'Nothing matched well. Lower the minimum match, or type text here.' }));
+          if (r && r.edited == null && r.items.length) mn.appendChild(h('span', { class: 'lvl', title: 'Shown on screen only', text: (r.sem ? 'similarity ' : 'matched ') + r.items.map(function (it) { return it.cov + '%'; }).join(', ') + (r.sem ? '' : ' of claim words') }));
           if (r && r.dropped) mn.appendChild(h('span', { class: 'lvl implicit', text: r.dropped + ' dropped: not exact text' }));
           tr.appendChild(mn);
           ct.appendChild(tr);
@@ -476,10 +476,18 @@
     prov.addEventListener('change', fillPreset);
     function saveApi() { try { if ($('api-rem').checked) localStorage.setItem('ccb_api', JSON.stringify({ prov: prov.value, model: $('api-model').value, base: $('api-base').value, key: $('api-key').value })); else localStorage.removeItem('ccb_api'); } catch (e) {} }
     ['api-prov', 'api-model', 'api-base', 'api-key', 'api-rem'].forEach(function (id) { $(id).addEventListener('change', saveApi); });
+    var HELP = {
+      keyword: 'Compares the important words in each claim line with every sentence of the description (word endings are ignored, so "insert" matches "inserting"). Free, instant, private, and works offline. It does not know synonyms, so "hold" will not match "retain".',
+      semantic: 'Uses a small free language model that runs in your browser to match by meaning, so synonyms can match. The first use downloads about 25 MB, then it is kept by the browser. Slower than keyword matching. The Minimum match is applied to meaning similarity, with a lower floor.',
+      paste: 'No account or key needed beyond your normal chatbot login. The tool writes a prompt, you paste it into ChatGPT, Gemini, Claude or similar, then paste the reply back. Only sentences found exactly in the patent are kept, so a chatbot cannot add its own words.',
+      api: 'Sends the claims and description to the AI service you choose, using your own key (or an AI running on your computer such as Ollama). Best matching quality, but it needs internet for hosted services, and the usage is billed to your key. Only exact patent text is kept.'
+    };
+    function showHelp() { $('mode-help').textContent = HELP[modeOf()] || ''; $('set-match').style.opacity = modeOf() === 'keyword' || modeOf() === 'semantic' ? '1' : '.5'; }
+    showHelp();
     var lastMode = $('o-mode').value;
     $('o-mode').addEventListener('change', function () {
       if (modeOf() === 'claude') { window.open('https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3', '_blank', 'noopener'); $('o-mode').value = lastMode; return; }
-      lastMode = modeOf(); $('api-box').hidden = modeOf() !== 'api'; updateEstimate();
+      lastMode = modeOf(); $('api-box').hidden = modeOf() !== 'api'; showHelp(); updateEstimate();
     });
 
     var drop = $('drop'), fi = $('file-pdf');

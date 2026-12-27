@@ -39,6 +39,7 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed=true]{background:var(--ac);color:var(--ac-ink)}
 .opts{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px}
+.set{margin:12px 0}.set label.f{font-weight:600}.guide ol{margin:6px 0 0 18px;padding:0}.guide li{margin:5px 0}.guide .k{color:var(--mute)}
 .opts label{display:flex;gap:7px;align-items:center;cursor:pointer}
 .hint{font-size:12.5px;color:var(--mute)}
 .logo-row{display:flex;gap:8px;align-items:center}
@@ -50,6 +51,18 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
     <p>Add patent PDFs, choose which claims to chart, and get each claim line matched to passages copied word for word from the detailed description. Nothing is paraphrased. Download the chart as a Word file.</p>
     <div class="steps" aria-hidden="true"><span>1 Add patents</span><span>2 Choose claims</span><span>3 Build chart</span><span>4 Edit and download</span></div>
   </header>
+
+  <section class="card guide" aria-labelledby="h-how">
+    <h2 id="h-how">How to use this tool</h2>
+    <ol>
+      <li><b>Add patents.</b> Drop one or more patent PDFs below. They need selectable text, not scanned images. The chart keeps the order you add them.</li>
+      <li><b>Choose claims.</b> Pick Independent, Dependent, All, or type claim numbers such as 1, 5-9. You can change this for each patent.</li>
+      <li><b>Pick a method and press Build.</b> Each claim is split into lines, and every line is matched to sentences from the <i>Detailed Description</i> only. Background, Summary and Abstract are never used.</li>
+      <li><b>Check and edit.</b> Every passage is copied word for word from the patent, never rewritten. Click any cell to edit it. Empty cells mean nothing matched well.</li>
+      <li><b>Download.</b> Save the chart as a Word file in claim chart layout.</li>
+    </ol>
+    <p class="tip"><b>Reading the small grey label under a passage:</b> "matched 75% of claim words" means 75% of the important words in that claim line appear in that sentence. It is only shown on screen and is not saved in the Word file. A high percentage is a good sign, but always read the passage yourself, because a sentence can contain the right words and still not support the claim.</p>
+  </section>
 
   <section class="card" aria-labelledby="h-set">
     <h2 id="h-set">Report details</h2>
@@ -71,15 +84,18 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
       <div class="seg" id="seg-default" role="group" aria-label="Default claim scope"></div>
       <input type="text" id="in-default-custom" placeholder="Claim numbers, for example 1, 5-9, 12" style="max-width:320px;margin-left:8px;display:none">
     </div>
-    <div class="opts">
-      <label class="f" for="o-mode">How to find passages</label>
-      <select id="o-mode">
-        <option value="keyword">Offline keyword matching (free, no internet)</option>
-        <option value="semantic">Offline-style semantic matching (free, one model download)</option>
-        <option value="paste">Copy and paste with my own chatbot (free)</option>
-        <option value="api">My own API key or local AI (Gemini, Groq, Ollama...)</option>
-        <option value="claude">Not satisfied with the results? Use the Claude version (opens a new page)</option>
-      </select>
+    <div class="opts" style="display:block">
+      <div class="set">
+        <label class="f" for="o-mode">1. How should passages be found?</label>
+        <select id="o-mode">
+          <option value="keyword">Keyword matching (free, works offline)</option>
+          <option value="semantic">Semantic matching (free, downloads a small model once)</option>
+          <option value="paste">Copy and paste with my own chatbot (free)</option>
+          <option value="api">My own API key or local AI (Gemini, Groq, Ollama...)</option>
+          <option value="claude">Not satisfied with the results? Use the Claude version (opens a new page)</option>
+        </select>
+        <p class="tip" id="mode-help"></p>
+      </div>
       <div id="api-box" hidden style="margin:8px 0">
         <label>Service <select id="api-prov"></select></label>
         <label>Model <input type="text" id="api-model" style="width:230px"></label>
@@ -88,10 +104,20 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
         <label><input type="checkbox" id="api-rem"> Remember the key in this browser</label>
         <p class="tip">The key stays in this browser and is only sent to the service you choose. Model names and free limits change, so check the service's site.</p>
       </div>
-      <label><input type="checkbox" id="o-cites" checked> Show the paragraph number before each passage</label>
-            <label><input type="checkbox" id="o-meta" checked> Fill bibliographic details from the PDF</label>
-      <label>Passages per claim line <input type="number" id="o-top" min="1" max="6" value="3" style="width:56px"></label>
-      <label>Minimum match <input type="number" id="o-min" min="20" max="100" step="5" value="50" style="width:64px"> % of claim words</label>
+      <div class="set" id="set-match">
+        <label class="f" for="o-min">2. Minimum match <input type="number" id="o-min" min="20" max="100" step="5" value="50" style="width:64px"> %</label>
+        <p class="tip">How many of the important words in a claim line a description sentence must contain before it is shown. Filler words such as "a", "the", "comprising" and "wherein" do not count.<br>
+        <b>Higher (70 to 100):</b> fewer, stricter passages and more empty cells. <b>Lower (30 to 50):</b> more passages, but some may be loosely related.<br>
+        Start at 50. If a claim line has no passage, lower it. If there are too many unrelated passages, raise it.</p>
+      </div>
+      <div class="set">
+        <label class="f" for="o-top">3. Passages per claim line <input type="number" id="o-top" min="1" max="6" value="3" style="width:56px"></label>
+        <p class="tip">The most passages shown for each claim line, best match first. Use 1 for a short chart, 3 to 5 if you want to compare several supporting sentences.</p>
+      </div>
+      <div class="set">
+        <label><input type="checkbox" id="o-cites" checked> Show the paragraph number, such as [0045], before each passage</label>
+        <label><input type="checkbox" id="o-meta" checked> Fill the bibliographic block (assignee, title, dates) from the PDF's first page</label>
+      </div>
     </div>
   </section>
 

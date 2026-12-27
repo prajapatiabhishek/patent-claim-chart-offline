@@ -19,6 +19,19 @@ Runs entirely in your browser. No AI, no account, no server, no internet needed.
 4. Only whole sentences copied from the patent are shown. No words are written by the tool.
 5. The chart is edited on screen and exported to .docx (Times New Roman, A4 landscape).
 
+## How to use
+1. Add one or more patent PDFs (selectable text, not scans).
+2. Choose Independent, Dependent, All, or specific claim numbers.
+3. Pick a method and press **Build**. Each claim line is matched to sentences from the Detailed Description only.
+4. Check and edit the cells, then download the Word file.
+
+**Minimum match (%)**: how many of the important words in a claim line a description sentence must contain to be shown.
+Higher (70 to 100) gives fewer, stricter passages and more empty cells. Lower (30 to 50) gives more passages, some loosely related. Start at 50.
+
+**Passages per claim line**: the most sentences shown for each line, best match first.
+
+**Grey label under a passage** (screen only): "matched 75% of claim words" means 75% of the line's important words appear in that sentence. Always read the passage yourself.
+
 ## Four ways to find passages (pick in the app)
 1. **Offline keyword matching** (default): free, no internet.
 2. **Semantic matching**: a small free embedding model (transformers.js, about 25 MB) runs in the browser.
