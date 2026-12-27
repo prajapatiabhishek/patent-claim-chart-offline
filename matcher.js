@@ -12,7 +12,7 @@
     'claim claims according configured adapted operable capable least said each any all other another same not via through about ' +
     'method system apparatus device assembly step steps').split(/\s+/));
   var ART = { a: 1, an: 1, the: 1, said: 1, each: 1, its: 1 };
-  var NOT_PART = new Set('fig figs figure figures step steps block blocks operation operations example examples claim claims embodiment embodiments paragraph table section page line no nos number patent serial application approximately least most up equal january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec type phase day days'.split(' '));
+  var NOT_PART = new Set('fig figs figure figures step steps block blocks operation operations example examples claim claims embodiment embodiments paragraph table section page line no nos number patent serial application approximately least most up equal january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec type phase day days expression formula equation numeral numerals sign'.split(' '));
   var UNIT = /^\s*(?:(?:-|\u2013|to|x|\u00d7)\s*\d|%|\u00b0|(?:mm|cm|m|um|\u00b5m|\u03bcm|nm|km|in|inch|inches|ft|percent|degrees?|deg|ml|l|cc|mg|g|kg|seconds?|sec|s|minutes?|min|hours?|hrs?|days?|weeks?|months?|years?|times|hz|khz|mhz|ghz|v|mv|volts?|w|watts?|ma|amps?|pa|kpa|mpa|psi|bar|atm|mmhg|fr|french|gauge|wt|vol|mol|rpm|n|newtons?)\b)/i;
   var ABBR = ['FIG', 'FIGS', 'Fig', 'Figs', 'No', 'Nos', 'e.g', 'i.e', 'etc', 'approx', 'ca', 'vs', 'U.S', 'Ser', 'Pat', 'cf', 'ref', 'et al', 'Dr', 'Inc', 'Ltd'];
 
@@ -64,24 +64,39 @@
 
   /* reference numerals: "a collapsible cone 20" gives {name:"collapsible cone", num:"20"} */
   function readElements(units) {
-    var byNum = new Map();
+    var byNum = new Map(), whole = units.map(function (u) { return u.text; }).join(' ').toLowerCase();
+    function note(num, name, u, w) {
+      if (!byNum.has(num)) byNum.set(num, { names: {}, seen: [] });
+      var e = byNum.get(num); e.names[name] = (e.names[name] || 0) + w;
+      if (e.seen.indexOf(u) < 0) e.seen.push(u);
+    }
+    /* longest ending of the words that is also printed after an article, else the last word */
+    function known(words) {
+      for (var n = 0; n < words.length - 1; n++) {
+        var w = words.slice(n).join(' ');
+        if (whole.indexOf('the ' + w + ' ') >= 0 || whole.indexOf(' a ' + w + ' ') >= 0 || whole.indexOf(' an ' + w + ' ') >= 0) return words.slice(n);
+      }
+      return words.slice(-1);
+    }
     units.forEach(function (u) {
-      var re = /((?:[A-Za-z][A-Za-z-]*\s+){1,5})\(?(\d{1,4}[A-Za-z]?)\)?(?![\w-])(?!\.\d)/g, m;
+      var rv = /reference (?:numeral|sign|number|character)s? (\d{1,4}[A-Za-z]?)(?: in the (?:diagram|figure|drawing))? (?:indicates|represents|denotes|designates|is|refers to) (?:an?|the) ([a-z][a-z-]*(?: [a-z][a-z-]*){0,5})/gi, q;
+      while ((q = rv.exec(u.text))) {
+        var nm = []; q[2].toLowerCase().split(' ').some(function (w) { if (STOP.has(w)) return true; nm.push(w); return false; });
+        if (nm.length) note(q[1], nm.slice(0, 5).join(' '), u, 1.5);
+      }
+      var re = /((?:[A-Za-z][A-Za-z-]*\s+){1,6})\(?(\d{1,4}[A-Za-z]?)\)?(?![\w-])(?!\.\d)/g, m;
       while ((m = re.exec(u.text))) {
         if (UNIT.test(u.text.slice(m.index + m[0].length))) continue;
         var words = m[1].trim().split(/\s+/), name = [], art = false;
-        for (var i = words.length - 1; i >= 0 && name.length < 4; i--) {
+        for (var i = words.length - 1; i >= 0 && name.length < 5; i--) {
           var w = words[i].toLowerCase();
           if (ART[w]) { art = true; break; }
           if (STOP.has(w.replace(/-/g, '')) || w.length < 3) break;
           name.unshift(w);
         }
         if (!name.length || NOT_PART.has(name[name.length - 1])) continue;
-        if (!art && name.length > 1) name = name.slice(-1);
-        if (!byNum.has(m[2])) byNum.set(m[2], { names: {}, seen: [] });
-        var e = byNum.get(m[2]), k = name.join(' ');
-        e.names[k] = (e.names[k] || 0) + (art ? 1.5 : 1);
-        if (e.seen.indexOf(u) < 0) e.seen.push(u);
+        if (!art) name = known(name);
+        note(m[2], name.join(' '), u, art ? 1.5 : 1);
       }
     });
     var out = [];
@@ -141,6 +156,9 @@
     ix.cache.set(t.s, r); return r;
   }
 
+  /* one-word names that mean little without the word before them */
+  var GENERIC = new Set('unit source portion part member section element device light image images surface end side wall means mechanism mirror lens fiber line layer plate step system assembly module data signal area region medium'.split(' '));
+
   /* which numbered parts does this claim line name? */
   function elementsIn(ix, line) {
     var seq = ' ' + tokens(claimText(line)).map(function (t) { return t.s; }).join(' ') + ' ', heads = {}, hit = [];
@@ -148,7 +166,11 @@
     ix.elements.forEach(function (e) {
       var h = e.stems[e.stems.length - 1];
       var full = seq.indexOf(' ' + e.stems.join(' ') + ' ') >= 0;
-      if (full || (Object.keys(heads[h]).length === 1 && seq.indexOf(' ' + h + ' ') >= 0)) hit.push({ e: e, full: full });
+      if (e.stems.length === 1 && GENERIC.has(e.name)) {
+        var g = new RegExp('([A-Za-z-]+)\\s+' + e.name + '\\b(?:\\s+([A-Za-z-]+))?', 'i').exec(line);
+        if (!g || !STOP.has(g[1].toLowerCase()) || (g[2] && !STOP.has(g[2].toLowerCase()))) return;
+      }
+      if (full || (!GENERIC.has(e.name.split(' ').pop()) && Object.keys(heads[h]).length === 1 && seq.indexOf(' ' + h + ' ') >= 0)) hit.push({ e: e, full: full });
     });
     /* "guide sheath" wins over plain "sheath" */
     return hit.filter(function (x) {
@@ -165,23 +187,26 @@
     var els = elementsIn(ix, line), empty = { items: [], more: [], missing: [], dropped: 0, edited: null, free: true };
     if (!qs.length) return empty;
     var ws = qs.map(function (t) { return weight(ix, t); }), total = ws.reduce(function (n, w) { return n + w.idf; }, 0);
+    /* a long claim line is rarely covered by one sentence, so it needs a lower share and more passages */
+    var long = Math.max(0.55, Math.min(1, Math.sqrt(9 / qs.length)));
+    min *= long; if (long < 0.8 && top > 1) top++;
     var pairs = [];
     for (var i = 0; i + 1 < all.length; i++) pairs.push(' ' + all[i].s + ' ' + all[i + 1].s + ' ');
 
     var scored = [];
     ix.units.forEach(function (u) {
-      var cov = 0, bm = 0;
+      var cov = 0, bm = 0, has = [];
       qs.forEach(function (t, k) {
         var f = u.tf.get(t.s), part = f ? 1 : share(u, t) ? 0.7 : 0;
         if (!part) return;
-        cov += ws[k].idf * part; f = f || 1;
+        has[k] = part; cov += ws[k].idf * part; f = f || 1;
         bm += ws[k].idf * part * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * u.len / ix.avg));
       });
       if (!cov) return;
       cov /= total;
       var phrase = pairs.length ? pairs.filter(function (b) { return u.seq.indexOf(b) >= 0; }).length / pairs.length : 0;
       var num = els.length ? els.filter(function (e) { return u.nums.has(e.num); }).length / els.length : 0;
-      scored.push({ u: u, cov: cov, bm: bm, score: 0, phrase: phrase, num: num });
+      scored.push({ u: u, has: has, cov: cov, bm: bm, score: 0, phrase: phrase, num: num });
     });
     var maxbm = scored.reduce(function (m, x) { return Math.max(m, x.bm); }, 1e-9), single = {};
     scored.forEach(function (x) {
@@ -195,15 +220,26 @@
     var picked = [], rest = [], used = [];
     function overlaps(x) { return used.some(function (y) { return x.u.first <= y.u.last && y.u.first <= x.u.last; }); }
     function item(x) { return { text: x.u.text, label: x.u.label, cov: Math.min(100, Math.round(x.cov * 100)) }; }
-    scored.forEach(function (x) {
-      if (overlaps(x)) return;
-      if (picked.length < top && x.cov >= min && (!picked.length || x.score >= 0.7 * picked[0].score)) { picked.push(x); used.push(x); }
-    });
+    /* best passage first, then the ones that add claim words not covered yet */
+    var got = [];
+    function gain(x) { return qs.reduce(function (n, t, k) { return n + ws[k].idf * Math.max(0, (x.has[k] || 0) - (got[k] || 0)); }, 0) / total; }
+    while (picked.length < top) {
+      var best = null, bv = 0;
+      scored.forEach(function (x) {
+        if (x.cov < min || overlaps(x) || (picked.length && x.score < 0.6 * picked[0].score)) return;
+        var g = gain(x), v = x.score + 0.8 * g;
+        if (picked.length && g < 0.04 && x.score < 0.9 * picked[0].score) return;
+        if (v > bv) { bv = v; best = x; }
+      });
+      if (!best) break;
+      picked.push(best); used.push(best);
+      best.has.forEach(function (v, k) { got[k] = Math.max(got[k] || 0, v || 0); });
+    }
     scored.forEach(function (x) {
       if (rest.length >= more || x.cov < 0.2 || overlaps(x)) return;
       rest.push(x); used.push(x);
     });
-    return { items: picked.map(item), more: rest.map(item), dropped: 0, edited: null, free: true,
+    return { total: Math.min(100, Math.round(qs.reduce(function (n, t, k) { return n + ws[k].idf * (got[k] || 0); }, 0) / total * 100)), items: picked.map(item), more: rest.map(item), dropped: 0, edited: null, free: true,
       missing: qs.filter(function (t, k) { return !ws[k].found; }).map(function (t) { return t.raw; }) };
   }
 
@@ -233,7 +269,7 @@
       return '';
     }
     var abs = t.match(/\(57\)\s*(?:ABSTRACT\s*)?(.+?)(?=\s\d+\s+Claims?\b|\s\d+\s+Drawing|\s*\(\d{2}\)|$)/i) || t.match(/\bABSTRACT\s+([A-Z].+?)(?=\s\d+\s+Claims?\b|\s\d+\s+Drawing|$)/);
-    var a = abs ? abs[1].split(/\s(?=\[\d{4}\]|(?:BACKGROUND|SUMMARY|TECHNICAL FIELD|FIELD|CROSS[- ]REFERENCE|RELATED APPLICATIONS?|PRIORITY|BRIEF DESCRIPTION|DETAILED DESCRIPTION|FIG\.? ?\d+\s*$)\b)/)[0].trim() : '';
+    var a = abs ? abs[1].split(/\s(?=\[\d{4}\]|(?:US|EP|WO) ?\d[\d ,\/]+ ?[A-C]\d?\b|Description\s+Technical Field|(?:BACKGROUND|SUMMARY|TECHNICAL FIELD|FIELD|CROSS[- ]REFERENCE|RELATED APPLICATIONS?|PRIORITY|BRIEF DESCRIPTION|DETAILED DESCRIPTION|FIG\.? ?\d+\s*$)\b)/)[0].trim() : '';
     return { assignee: grab(['73', '71']), title: grab(['54']), filing_date: grab(['22']), publication_date: grab(['45', '43']),
       inventor: grab(['72', '75']), earliest_priority: grab(['60', '30', '63']), abstract: a.length <= 2000 ? a : '' };
   }

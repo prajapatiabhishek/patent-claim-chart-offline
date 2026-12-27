@@ -43,13 +43,14 @@
     for (var i = 1; i <= pdf.numPages; i++) {
       var page = await pdf.getPage(i);
       var tc = await page.getTextContent();
-      var lastY = null, lastEnd = null, line = '';
+      var lastY = null, lastEnd = null, line = '', vb = page.view, mid = (vb[0] + vb[2]) / 2, wide = vb[2] - vb[0];
       for (var k = 0; k < tc.items.length; k++) {
         var it = tc.items[k];
         if (typeof it.str !== 'string') continue;
         var x = it.transform[4], y = it.transform[5];
+        if (/^\s*\d{1,2}\s*$/.test(it.str) && Number(it.str) % 5 === 0 && Math.abs(x + (it.width || 0) / 2 - mid) < wide * 0.015) continue;
         if (lastY !== null && Math.abs(y - lastY) > 3) { out.push(line); line = ''; lastEnd = null; }
-        if (lastEnd !== null && x - lastEnd > 1 && line && !/\s$/.test(line) && !/^\s/.test(it.str)) line += ' ';
+        if (lastEnd !== null && x - lastEnd > Math.max(0.5, 0.09 * (Math.abs(it.transform[3]) || it.height || 10)) && line && !/\s$/.test(line) && !/^\s/.test(it.str)) line += ' ';
         line += it.str;
         lastY = y; lastEnd = x + (it.width || 0);
         if (it.hasEOL) { out.push(line); line = ''; lastY = null; lastEnd = null; }
@@ -345,6 +346,13 @@ var md = modeOf();
     p.metaDone = true;
   }
 
+  function filled() {
+    var n = 0, ok = 0;
+    S.patents.forEach(function (p) { if (p.status === 'ready') selected(p).forEach(function (c) { c.lines.forEach(function (l, i) { n++; if (descText((p.results[c.no] || [])[i])) ok++; }); }); });
+    return ok === n ? 'Every claim line has a passage. Check them, then download the Word file.'
+      : ok + ' of ' + n + ' claim lines have a passage. The empty ones stay empty in the Word file, so add a suggestion or choose "Broad" in Matching settings.';
+  }
+
   async function build() {
     if (S.busy) return;
     if (!S.patents.some(function (p) { return p.status === 'ready' && selected(p).length; })) { say('Add a patent PDF first, with at least one claim selected.', 'warn'); return; }
@@ -373,7 +381,7 @@ var md = modeOf();
         }
       }
       var errs = S.patents.reduce(function (n, p) { return n + p.errors.length; }, 0);
-      say(errs ? 'Finished with ' + errs + ' problem' + (errs > 1 ? 's' : '') + ' (shown in the chart). Press Build again to retry the missing lines.' : 'Chart ready. Check the passages, then download the Word file.', errs ? 'warn' : '');
+      say(errs ? 'Finished with ' + errs + ' problem' + (errs > 1 ? 's' : '') + ' (shown in the chart). Press Build again to retry the missing lines.' : 'Chart ready. ' + filled(), errs ? 'warn' : '');
     } catch (e) {
       var c = e && e.code;
       if (c === 'cancelled') say('Stopped. Lines already built are kept. Press Build to continue where you left off.');
@@ -394,7 +402,7 @@ var md = modeOf();
     return el;
   }
 
-  function level(n) { return n >= 75 ? 'strong' : n >= 50 ? 'good' : 'weak'; }
+  function level(n) { return n >= 65 ? 'strong' : n >= 40 ? 'good' : 'weak'; }
 
   /* same text as before, with the matching words marked (screen only) */
   function paint(el, p, line, text) {
@@ -486,7 +494,7 @@ var md = modeOf();
           mn.appendChild(mean);
           if (r && r.edited == null && !S.busy) {
             if (!r.items.length) mn.appendChild(h('div', { class: 'note', text: r.more && r.more.length ? 'No strong match. See the suggestions below.' : 'No match in the description.' }));
-            else if (r.free) mn.appendChild(h('div', { class: 'note', text: 'Match: ' + r.items.map(function (it) { return level(it.cov) + ' (' + it.cov + '%)'; }).join(', ') }));
+            else if (r.free) mn.appendChild(h('div', { class: 'note', text: 'Match: ' + r.items.map(function (it) { return level(it.cov) + ' (' + it.cov + '%)'; }).join(', ') + (r.items.length > 1 && r.total ? '. Together ' + r.total + '%' : '') }));
             if (r.missing && r.missing.length) mn.appendChild(h('div', { class: 'note bad', text: 'Not found in the description: ' + r.missing.join(', ') }));
             if (r.dropped) mn.appendChild(h('div', { class: 'note', text: r.dropped + ' passage' + (r.dropped > 1 ? 's' : '') + ' removed, not word for word.' }));
           }

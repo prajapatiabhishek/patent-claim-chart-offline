@@ -6,8 +6,8 @@
       .replace(/\r/g, '')
       .split('\n')
       .filter(function (l) {
-        return !/^\s*\d{1,3}\s*$/.test(l) &&
-          !/^\s*US\s?[\d,\/]+\s?[AB]\d?\s*$/i.test(l) &&
+        return !/^\s*\d{1,3}(?:\s+\d{1,3})*\s*$/.test(l) &&
+          !/^[\d\s]*(?:US|EP|WO|GB|DE|FR|JP|CN|KR|CA|AU|IN)\s?\d[\d\s,.\/]*\s?[A-C]\d?(?:\s+[A-Z][a-z]{2}\.?\s\d{1,2},\s\d{4})?[\d\s]*$/.test(l) &&
           !/^\s*Sheet\s+\d+\s+of\s+\d+/i.test(l);
       })
       .join('\n');
@@ -28,7 +28,7 @@
   }
 
   function findClaims(text) {
-    var re = /(?:^|\n)[ \t]*(\d{1,3})[ \t]*[.)][ \t]+(?=[A-Z"\u201C])/g;
+    var re = /(?:^|\n)[ \t]*(?:\d{1,2}[ \t]+)?(\d{1,3})[ \t]*[.)][ \t]+(?=[A-Z"\u201C])/g;
     var marks = [], m;
     while ((m = re.exec(text))) {
       marks.push({ n: parseInt(m[1], 10), mstart: m.index, cstart: m.index + m[0].length });
@@ -95,8 +95,34 @@
     });
   }
 
+  /* Some PDFs lose the space between two words ("fordiagnosis"). It is put back only when the
+     same two words are printed next to each other, with the space, elsewhere in this document. */
+  function splitJoinedWords(t) {
+    var words = t.match(/[A-Za-z]+/g) || [], count = Object.create(null), pair = Object.create(null), m;
+    words.forEach(function (w) { w = w.toLowerCase(); count[w] = (count[w] || 0) + 1; });
+    var re = /([A-Za-z]+)[ \t]*\n?[ \t]+(?=([A-Za-z]+))|([A-Za-z]+)\n(?=([A-Za-z]+))/g;
+    while ((m = re.exec(t))) { var k = ((m[1] || m[3]) + ' ' + (m[2] || m[4])).toLowerCase(); pair[k] = (pair[k] || 0) + 1; }
+    function split(w, depth) {
+      var l = w.toLowerCase(), best = 0, n = 0;
+      if (l.length < 5) return w;
+      for (var i = 1; i < l.length; i++) {
+        if (i === 1 && l[0] !== 'a') continue;
+        var c = pair[l.slice(0, i) + ' ' + l.slice(i)] || 0;
+        if (c >= 2 && c > (count[l] || 0) && c > n) { n = c; best = i; }
+      }
+      if (best) return w.slice(0, best) + ' ' + w.slice(best);
+      if (!depth && !(count[l] > 1)) for (i = 3; i < l.length - 3; i++) { /* three words run together */
+        if ((count[l.slice(0, i)] || 0) < 3) continue;
+        var rest = split(w.slice(i), 1);
+        if (rest !== w.slice(i) && pair[l.slice(0, i) + ' ' + rest.split(' ')[0].toLowerCase()] >= 2) return w.slice(0, i) + ' ' + rest;
+      }
+      return w;
+    }
+    return t.replace(/[A-Za-z]{5,}/g, function (w) { return split(w, 0); });
+  }
+
   function parseDocument(fullText) {
-    var text = joinBrokenWords(stripNoise(fullText));
+    var text = splitJoinedWords(joinBrokenWords(stripNoise(fullText)));
     var out = { front: text.slice(0, 7000), claims: [], description: '', descriptionFound: false, claimsFound: false, paraCount: 0, warnings: [] };
 
     var descIdx = findDescriptionStart(text);
