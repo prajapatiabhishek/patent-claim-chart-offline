@@ -1,0 +1,241 @@
+(function (root) {
+  'use strict';
+
+  function stripNoise(text) {
+    return String(text || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .filter(function (l) {
+        return !/^\s*\d{1,3}\s*$/.test(l) &&
+          !/^\s*US\s?[\d,\/]+\s?[AB]\d?\s*$/i.test(l) &&
+          !/^\s*Sheet\s+\d+\s+of\s+\d+/i.test(l);
+      })
+      .join('\n');
+  }
+
+  function normPub(s) {
+    return String(s || '').toUpperCase().replace(/[\s,\/\-_.]/g, '');
+  }
+
+  function extractPubNo(filename, text) {
+    var base = String(filename || '').replace(/\.pdf$/i, '');
+    var m = base.match(/\b(US|EP|WO|CN|JP|KR|GB|DE|FR|CA|AU|IN)[\s_\-]?(\d{4}[\s_\-\/]?\d{5,7}|\d{6,11})[\s_\-]?([A-C]\d?)?(?![A-Za-z0-9])/i);
+    if (m) return normPub(m[0]);
+    var head = String(text || '').slice(0, 4000);
+    m = head.match(/\b(US|EP|WO)\s*(\d{1,4}[,\s\/]?\d{3}[,\s\/]?\d{3,4})\s*([ABC]\d)?\b/);
+    if (m) return normPub(m[0]);
+    return '';
+  }
+
+  function findClaims(text) {
+    var re = /(?:^|\n)[ \t]*(\d{1,3})[ \t]*[.)][ \t]+(?=[A-Z"\u201C])/g;
+    var marks = [], m;
+    while ((m = re.exec(text))) {
+      marks.push({ n: parseInt(m[1], 10), mstart: m.index, cstart: m.index + m[0].length });
+    }
+    var best = null;
+    for (var i = 0; i < marks.length; i++) {
+      if (marks[i].n !== 1) continue;
+      var seq = [marks[i]], expect = 2;
+      for (var j = i + 1; j < marks.length; j++) {
+        if (marks[j].n === expect) { seq.push(marks[j]); expect++; }
+      }
+      if (!best || seq.length >= best.length) best = seq;
+    }
+    if (!best || best.length < 1) return null;
+    return best;
+  }
+
+  function normalizeClaim(t) {
+    return String(t || '')
+      .replace(/\s*\n\s*/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/(\w)-\s+(?=[a-z])/g, '$1-')
+      .trim();
+  }
+
+  function splitLines(claimText) {
+    var parts = String(claimText || '')
+      .replace(/([:;])(\s+(?:and|or)\b)?\s+/g, function (_, p, a) { return p + (a || '') + '\u0001'; })
+      .split('\u0001')
+      .map(function (s) { return s.trim(); })
+      .filter(Boolean);
+    return parts.length ? parts : [String(claimText || '').trim()];
+  }
+
+  function classify(text) {
+    var head = text.slice(0, 260);
+    var m = /\bclaims?\s+(\d{1,3})\b/i.exec(head);
+    if (m && !/[:,]/.test(head.slice(0, m.index))) return { type: 'dependent', dependsOn: parseInt(m[1], 10) };
+    return { type: 'independent', dependsOn: null };
+  }
+
+  var DESC_RE = /^[ \t]*(?:DETAILED\s+DESCRIPTION|DESCRIPTION\s+OF\s+(?:THE\s+)?(?:PREFERRED\s+|ILLUSTRATIVE\s+|EXEMPLARY\s+|SPECIFIC\s+|EXAMPLE\s+|DISCLOSED\s+|SELECTED\s+)*(?:EMBODIMENTS?|EXAMPLES?)|MODES?\s+FOR\s+CARRYING\s+OUT(?:\s+THE\s+INVENTION)?|DETAILED\s+DESCRIPTION\s+OF\s+[A-Z ]+)\b.*$/gim;
+  var BRIEF_RE = /^[ \t]*BRIEF\s+DESCRIPTION\s+OF\s+(?:THE\s+)?(?:DRAWINGS?|FIGURES?)/im;
+
+  function findDescriptionStart(text) {
+    var brief = BRIEF_RE.exec(text);
+    var briefAt = brief ? brief.index : -1;
+    var m, first = -1, afterBrief = -1;
+    DESC_RE.lastIndex = 0;
+    while ((m = DESC_RE.exec(text))) {
+      if (/^\s*BRIEF/i.test(m[0])) continue;
+      if (first < 0) first = m.index;
+      if (briefAt >= 0 && m.index > briefAt && afterBrief < 0) afterBrief = m.index;
+    }
+    return afterBrief >= 0 ? afterBrief : first;
+  }
+
+  function parseDocument(fullText) {
+    var text = stripNoise(fullText);
+    var out = { front: text.slice(0, 7000), claims: [], description: '', descriptionFound: false, claimsFound: false, paraCount: 0, warnings: [] };
+
+    var descIdx = findDescriptionStart(text);
+    var marks = findClaims(text);
+    var claimsStart = marks ? marks[0].mstart : -1;
+    var claimsAfterDesc = marks && (descIdx < 0 || claimsStart > descIdx);
+
+    if (marks) {
+      var boundEnd = text.length;
+      if (!claimsAfterDesc && descIdx > claimsStart) boundEnd = descIdx;
+      for (var i = 0; i < marks.length; i++) {
+        var end = i + 1 < marks.length ? marks[i + 1].mstart : boundEnd;
+        var raw = text.slice(marks[i].cstart, end);
+        if (i + 1 === marks.length) {
+          var cut = raw.search(/\n\s*\*\s*\*\s*\*|\n\s*(?:ABSTRACT|BRIEF\s+DESCRIPTION|DETAILED\s+DESCRIPTION)\b/i);
+          if (cut > 0) raw = raw.slice(0, cut);
+          if (raw.length > 6000) raw = raw.slice(0, 6000);
+        }
+        var norm = normalizeClaim(raw);
+        var c = classify(norm);
+        out.claims.push({ no: marks[i].n, text: norm, type: c.type, dependsOn: c.dependsOn, lines: splitLines(norm) });
+      }
+      out.claimsFound = true;
+    } else {
+      out.warnings.push('Claims could not be found in this PDF. Paste the claims text on the patent card.');
+    }
+
+    var desc = '';
+    if (descIdx >= 0) {
+      out.descriptionFound = true;
+      desc = claimsAfterDesc ? text.slice(descIdx, claimsStart) : text.slice(descIdx);
+      desc = desc.replace(/\n[ \t]*(?:what\s+is\s+claimed\s+is|we\s+claim|i\s+claim|the\s+invention\s+claimed\s+is|claims?)\s*:?\s*$/i, '');
+    } else {
+      desc = claimsAfterDesc ? text.slice(0, claimsStart) : text;
+      out.warnings.push('No "Detailed Description" heading was found, so the whole text before the claims was used. Check the meanings against the Background and Summary.');
+    }
+    out.description = desc.trim();
+    var pm = out.description.match(/\[\d{4}\]/g);
+    out.paraCount = pm ? pm.length : 0;
+    if (!out.paraCount) out.warnings.push('No [0001]-style paragraph numbers were found, so paragraph citations may be missing.');
+    return out;
+  }
+
+  function parseSelection(str) {
+    var set = {};
+    String(str || '').split(/[,;\s]+/).forEach(function (tok) {
+      var t = tok.replace(/claims?/i, '').trim();
+      if (!t) return;
+      var r = t.match(/^(\d{1,3})\s*[-\u2013]\s*(\d{1,3})$/);
+      if (r) {
+        var a = parseInt(r[1], 10), b = parseInt(r[2], 10);
+        if (a > b) { var x = a; a = b; b = x; }
+        for (var k = a; k <= b && k - a < 400; k++) set[k] = true;
+      } else if (/^\d{1,3}$/.test(t)) set[parseInt(t, 10)] = true;
+    });
+    return Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+  }
+
+  function compactRanges(nums) {
+    var out = [], i = 0;
+    while (i < nums.length) {
+      var j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      out.push(j - i >= 2 ? nums[i] + '-' + nums[j] : nums.slice(i, j + 1).join(', '));
+      i = j + 1;
+    }
+    return out.join(', ');
+  }
+
+  function selectClaims(claims, scope, custom) {
+    if (scope === 'all') return claims.slice();
+    if (scope === 'independent') return claims.filter(function (c) { return c.type === 'independent'; });
+    if (scope === 'dependent') return claims.filter(function (c) { return c.type === 'dependent'; });
+    var want = parseSelection(custom);
+    return claims.filter(function (c) { return want.indexOf(c.no) >= 0; });
+  }
+
+  function scopeLabel(selected) {
+    if (!selected.length) return 'Claims:';
+    var ind = selected.every(function (c) { return c.type === 'independent'; });
+    var dep = selected.every(function (c) { return c.type === 'dependent'; });
+    if (ind) return 'Independent Claims:';
+    if (dep) return 'Dependent Claims:';
+    return 'Selected Claims:';
+  }
+
+  function chainContext(claims, selected) {
+    var byNo = {};
+    claims.forEach(function (c) { byNo[c.no] = c; });
+    var chosen = {};
+    selected.forEach(function (c) { chosen[c.no] = true; });
+    var ctx = {};
+    selected.forEach(function (c) {
+      var p = c.dependsOn, guard = 0;
+      while (p && byNo[p] && guard++ < 12) {
+        if (!chosen[p]) ctx[p] = byNo[p];
+        p = byNo[p].dependsOn;
+      }
+    });
+    return Object.keys(ctx).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return ctx[k]; });
+  }
+
+  function makeBatches(selected, maxLines) {
+    var batches = [], cur = [], n = 0;
+    selected.forEach(function (c) {
+      if (cur.length && n + c.lines.length > maxLines) { batches.push(cur); cur = []; n = 0; }
+      cur.push(c); n += c.lines.length;
+    });
+    if (cur.length) batches.push(cur);
+    return batches;
+  }
+
+  function extractJson(text) {
+    var s = String(text || '').replace(/```json|```/g, '');
+    var a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('No JSON in reply');
+    return JSON.parse(s.slice(a, b + 1));
+  }
+
+  function normSpace(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+
+  function paraLabelAt(descNorm, idx) {
+    var re = /\[\d{4}\]/g, m, label = '';
+    while ((m = re.exec(descNorm)) && m.index <= idx) label = m[0];
+    return label;
+  }
+
+  function verifyExcerpt(descNorm, excerpt) {
+    var t = normSpace(excerpt).replace(/^["\u201C\u201D]+|["\u201C\u201D]+$/g, '').replace(/^\[\d{4}\]\s*/, '').trim();
+    if (t.length < 8) return null;
+    var idx = descNorm.indexOf(t);
+    if (idx < 0) return null;
+    return { text: t, label: paraLabelAt(descNorm, idx) };
+  }
+
+  function verifyField(frontNorm, value) {
+    var t = normSpace(value);
+    if (!t || /^n\/?a$/i.test(t)) return '';
+    return frontNorm.indexOf(t) >= 0 ? t : '';
+  }
+
+  var api = {
+    normSpace: normSpace, verifyExcerpt: verifyExcerpt, verifyField: verifyField,
+    stripNoise: stripNoise, normPub: normPub, extractPubNo: extractPubNo, parseDocument: parseDocument,
+    splitLines: splitLines, parseSelection: parseSelection, compactRanges: compactRanges,
+    selectClaims: selectClaims, scopeLabel: scopeLabel, chainContext: chainContext,
+    makeBatches: makeBatches, extractJson: extractJson
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.PatentParser = api;
+})(typeof window !== 'undefined' ? window : globalThis);
