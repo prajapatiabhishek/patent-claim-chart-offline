@@ -78,6 +78,7 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
         <option value="semantic">Offline-style semantic matching (free, one model download)</option>
         <option value="paste">Copy and paste with my own chatbot (free)</option>
         <option value="api">My own API key or local AI (Gemini, Groq, Ollama...)</option>
+        <option value="claude">Not satisfied with the results? Use the Claude version (opens a new page)</option>
       </select>
       <div id="api-box" hidden style="margin:8px 0">
         <label>Service <select id="api-prov"></select></label>
@@ -147,6 +148,7 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
     </div>
     <div class="prog" id="prog" hidden><i id="prog-i"></i></div>
     <div class="msg" id="msg" role="status" aria-live="polite"></div>
+    <p class="tip" id="claude-hint">Not satisfied with the results? <a href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer">Use the Claude version</a> (AI-assisted, needs a Claude account, uses your own Claude usage).</p>
   </section>
 
   <style>

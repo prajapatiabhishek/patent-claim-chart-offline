@@ -476,7 +476,11 @@
     prov.addEventListener('change', fillPreset);
     function saveApi() { try { if ($('api-rem').checked) localStorage.setItem('ccb_api', JSON.stringify({ prov: prov.value, model: $('api-model').value, base: $('api-base').value, key: $('api-key').value })); else localStorage.removeItem('ccb_api'); } catch (e) {} }
     ['api-prov', 'api-model', 'api-base', 'api-key', 'api-rem'].forEach(function (id) { $(id).addEventListener('change', saveApi); });
-    $('o-mode').addEventListener('change', function () { $('api-box').hidden = modeOf() !== 'api'; updateEstimate(); });
+    var lastMode = $('o-mode').value;
+    $('o-mode').addEventListener('change', function () {
+      if (modeOf() === 'claude') { window.open('https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3', '_blank', 'noopener'); $('o-mode').value = lastMode; return; }
+      lastMode = modeOf(); $('api-box').hidden = modeOf() !== 'api'; updateEstimate();
+    });
 
     var drop = $('drop'), fi = $('file-pdf');
     drop.addEventListener('click', function () { fi.click(); });
