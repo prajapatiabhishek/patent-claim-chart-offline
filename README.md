@@ -1,5 +1,12 @@
 # Offline Patent Claim Chart Builder
 
+Built by **Abhishek Prajapati, IP Professional** | [LinkedIn](https://www.linkedin.com/in/medtechabhishek)
+
+## Try it
+- **Free web app (no AI, no account):** https://prajapatiabhishek.github.io/patent-claim-chart-offline/
+- **Claude version (AI-assisted, uses your own Claude account):** https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3
+  Needs a Claude account. The matching uses the visitor's own Claude usage.
+
 Builds a line-by-line claim chart from patent PDFs and downloads it as a Word file.
 Runs entirely in your browser. No AI, no account, no server, no internet needed.
 
@@ -39,3 +46,6 @@ In every mode, only text found word for word in the patent description is kept.
 pdf.js (Apache-2.0), docx (MIT), JSZip (MIT).
 
 License: MIT (this project's own code).
+
+## Contact
+Abhishek Prajapati, IP Professional | https://www.linkedin.com/in/medtechabhishek
