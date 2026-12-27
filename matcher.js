@@ -13,6 +13,8 @@
     'method system apparatus device assembly step steps').split(/\s+/));
   var ART = { a: 1, an: 1, the: 1, said: 1, each: 1, its: 1 };
   var NOT_PART = new Set('fig figs figure figures step steps block blocks operation operations example examples claim claims embodiment embodiments paragraph table section page line no nos number patent serial application approximately least most up equal january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec type phase day days expression formula equation numeral numerals sign'.split(' '));
+  /* words that say little about the invention count half */
+  var WEAK = 'execute perform provide process operate operation use utilize base indicate present set carry apply relate signal example case function'.split(' ');
   var UNIT = /^\s*(?:(?:-|\u2013|to|x|\u00d7)\s*\d|%|\u00b0|(?:mm|cm|m|um|\u00b5m|\u03bcm|nm|km|in|inch|inches|ft|percent|degrees?|deg|ml|l|cc|mg|g|kg|seconds?|sec|s|minutes?|min|hours?|hrs?|days?|weeks?|months?|years?|times|hz|khz|mhz|ghz|v|mv|volts?|w|watts?|ma|amps?|pa|kpa|mpa|psi|bar|atm|mmhg|fr|french|gauge|wt|vol|mol|rpm|n|newtons?)\b)/i;
   var ABBR = ['FIG', 'FIGS', 'Fig', 'Figs', 'No', 'Nos', 'e.g', 'i.e', 'etc', 'approx', 'ca', 'vs', 'U.S', 'Ser', 'Pat', 'cf', 'ref', 'et al', 'Dr', 'Inc', 'Ltd'];
 
@@ -28,6 +30,7 @@
     return w;
   }
 
+  var WEAKS = new Set(WEAK.map(stem));
   var GROUPS = new Map();
   (root.PatentThesaurus || []).forEach(function (line, g) {
     line.split(/\s+/).forEach(function (w) { var s = stem(w); if (!GROUPS.has(s)) GROUPS.set(s, []); GROUPS.get(s).push(g); });
@@ -152,7 +155,7 @@
     var exact = 0, any = 0;
     ix.sents.forEach(function (s) { if (s.tf.has(t.s)) { exact++; any++; } else if (share(s, t)) any++; });
     var N = ix.sents.length || 1, d = exact || any;
-    var r = { idf: Math.log(1 + (N - d + 0.5) / (d + 0.5)) + 0.25, found: any > 0 };
+    var r = { idf: (Math.log(1 + (N - d + 0.5) / (d + 0.5)) + 0.25) * (WEAKS.has(t.s) ? 0.5 : 1), found: any > 0 };
     ix.cache.set(t.s, r); return r;
   }
 
@@ -210,7 +213,8 @@
     });
     var maxbm = scored.reduce(function (m, x) { return Math.max(m, x.bm); }, 1e-9), single = {};
     scored.forEach(function (x) {
-      x.score = 0.6 * x.cov + 0.15 * (x.bm / maxbm) + 0.12 * x.phrase + 0.13 * x.num;
+      x.score = long < 0.8 ? 0.5 * x.cov + 0.12 * (x.bm / maxbm) + 0.13 * x.phrase + 0.25 * x.num
+        : 0.6 * x.cov + 0.15 * (x.bm / maxbm) + 0.12 * x.phrase + 0.13 * x.num;
       if (!x.u.pair) single[x.u.first] = x.cov;
     });
     /* a pair of sentences must add something that neither sentence has alone */
@@ -226,8 +230,8 @@
     while (picked.length < top) {
       var best = null, bv = 0;
       scored.forEach(function (x) {
-        if (x.cov < min || overlaps(x) || (picked.length && x.score < 0.6 * picked[0].score)) return;
-        var g = gain(x), v = x.score + 0.8 * g;
+        if (x.cov < min || overlaps(x) || (picked.length && x.score < (picked.length > 1 ? 0.8 : 0.6) * picked[0].score)) return;
+        var g = gain(x), v = x.score + (long < 0.8 ? 0.4 : 0.8) * g;
         if (picked.length && g < 0.04 && x.score < 0.9 * picked[0].score) return;
         if (v > bv) { bv = v; best = x; }
       });

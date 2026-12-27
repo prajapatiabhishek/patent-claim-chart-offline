@@ -118,7 +118,30 @@
       }
       return w;
     }
-    return t.replace(/[A-Za-z]{5,}/g, function (w) { return split(w, 0); });
+    /* a whole run without spaces ("eventhoughtherefractiveindex"): cut it only if every piece is a word
+       of this document or a common word, and at least one piece is a common word */
+    var COMMON = ' a an the of to in on at by is it be as or and for with from that this these which are was has have can not note even though when where while then than here there such into between each if so its may also been being will thus '.split(' ');
+    var common = Object.create(null); COMMON.forEach(function (w) { if (w) common[w] = 1; });
+    function known(w) { return common[w] || (w.length > 2 && count[w] >= 2) || (w.length === 2 && count[w] >= 4) || (w.length > 5 && count[w] >= 1); }
+    function run(w) {
+      var l = w.toLowerCase(), n = l.length, best = [{ cost: 0, cut: -1 }], i, j;
+      for (i = 1; i <= n; i++) for (j = Math.max(0, i - 18); j < i; j++) {
+        if (!best[j]) continue;
+        var p = l.slice(j, i);
+        if (p === l || !known(p)) continue;
+        var c = best[j].cost + 1 + 3 / p.length;
+        if (!best[i] || c < best[i].cost) best[i] = { cost: c, cut: j };
+      }
+      if (!best[n]) return w;
+      var out = [], any = false;
+      for (i = n; i > 0; i = best[i].cut) { var q = w.slice(best[i].cut, i); if (common[q.toLowerCase()]) any = true; out.unshift(q); }
+      return any && (out.length >= 3 || n >= 14) ? out.join(' ') : w;
+    }
+    t = t.replace(/([a-z]),(?=[A-Za-z]{2})/g, '$1, ').replace(/([a-z]{2})\.(?=[A-Z][a-z])/g, '$1. ');
+    return t.replace(/[A-Za-z]{5,}/g, function (w) {
+      var one = split(w, 0);
+      return one === w && w.length >= 9 && !(count[w.toLowerCase()] > 1) ? run(w) : one;
+    });
   }
 
   function parseDocument(fullText) {
