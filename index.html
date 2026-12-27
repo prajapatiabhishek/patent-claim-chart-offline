@@ -3,16 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Claim chart builder</title>
+<title>Claim Chart Builder | Free patent claim charts</title>
+<meta name="description" content="Free tool that builds patent claim charts from PDFs. Matches each claim line to the detailed description, finds reference numerals, and exports to Word.">
 <style>
-:root{--ink:#1c1a1a;--mute:#6a6565;--line:#dedada;--bg:#f6f4f4;--card:#fff;--ac:#6b2020;--ac-ink:#fff;--ac-soft:#f3e6e6;--ok:#1f6b3a;--warn:#8a5a00;--bad:#a12626;--sans:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
-@media (prefers-color-scheme:dark){:root{--ink:#ece8e8;--mute:#a39d9d;--line:#3a3535;--bg:#171414;--card:#211d1d;--ac:#d98a8a;--ac-ink:#1c1010;--ac-soft:#3a2323;--ok:#6fcf8f;--warn:#e0b45a;--bad:#f08a8a}}
+:root{--ink:#1c1a1a;--mute:#6a6565;--line:#dedada;--bg:#f4f5f7;--card:#fff;--ac:#1d4f7c;--ac-ink:#fff;--ac-soft:#e4edf5;--ok:#1f6b3a;--warn:#8a5a00;--bad:#a12626;--sans:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root{--ink:#ece8e8;--mute:#a39d9d;--line:#33383d;--bg:#131517;--card:#1c1f22;--ac:#8bbbe4;--ac-ink:#0d1a26;--ac-soft:#1e2f3f;--ok:#6fcf8f;--warn:#e0b45a;--bad:#f08a8a}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
 button,input,select{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-  select,input[type=number],input[type=password],textarea{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit}
+
+.badge{display:inline-block;font-size:12px;font-weight:600;color:var(--ac);background:var(--ac-soft);border-radius:99px;padding:3px 11px;margin-bottom:8px}
+.numrow,.claimrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.numrow{margin-top:12px}.numrow input[type=text]{width:210px}.claimrow{margin-bottom:14px}
+.more summary{cursor:pointer;font-weight:500}.more[open] summary{margin-bottom:12px}
+a.btn{text-decoration:none;color:inherit;display:inline-block}
+.top.row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px 24px;flex-wrap:wrap}
+.btn.go{border-color:var(--ac);color:var(--ac);font-weight:500;white-space:nowrap}
+.set{margin-top:14px}.set>label.f{font-size:13px;color:var(--ink);font-weight:500}
+select,textarea,input[type=password]{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:6px 9px;max-width:100%}
+.apig{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-top:10px}.apig select,.apig input{width:100%}
+.checks{display:grid;gap:6px;margin-top:14px}.checks label{display:flex;gap:7px;align-items:center}
+.guide ol{margin:6px 0 0 18px;padding:0}.guide li{margin:5px 0}
 </style>
 </head>
 <body>
@@ -40,88 +52,20 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed=true]{background:var(--ac);color:var(--ac-ink)}
 .opts{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px}
-.set{margin:12px 0}.set label.f{font-weight:600}.guide ol{margin:6px 0 0 18px;padding:0}.guide li{margin:5px 0}.guide .k{color:var(--mute)}
 .opts label{display:flex;gap:7px;align-items:center;cursor:pointer}
 .hint{font-size:12.5px;color:var(--mute)}
 .logo-row{display:flex;gap:8px;align-items:center}
 .logo-row img{height:28px;border:1px solid var(--line);border-radius:4px;background:#fff}
 </style>
 <div class="wrap">
-  <header class="top">
-    <h1>Claim chart builder</h1>
-    <p>Add patent PDFs, choose which claims to chart, and get each claim line matched to passages copied word for word from the detailed description. Nothing is paraphrased. Download the chart as a Word file.</p>
-        <p class="tip" id="claude-top" style="margin:10px 0 0"><b>Want AI-assisted results?</b> <a href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-left:6px;padding:6px 12px;border-radius:7px;background:var(--ac);color:var(--ac-ink);font-weight:600;text-decoration:none">Open the Claude version</a> <span class="k">Needs a Claude account and uses your own Claude usage.</span></p>
-    <div class="steps" aria-hidden="true"><span>1 Add patents</span><span>2 Choose claims</span><span>3 Build chart</span><span>4 Edit and download</span></div>
+  <header class="top row">
+    <div>
+      <h1>Claim Chart Builder</h1>
+      <p>Free patent claim charts from PDF to Word. No account, no AI, and your files stay on your computer.</p>
+    </div>
+    <a class="btn go" id="go-claude" href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer">Use Claude AI version</a>
   </header>
 
-  <section class="card guide" aria-labelledby="h-how">
-    <h2 id="h-how">How to use this tool</h2>
-    <ol>
-      <li><b>Add patents.</b> Drop one or more patent PDFs below. They need selectable text, not scanned images. The chart keeps the order you add them.</li>
-      <li><b>Choose claims.</b> Pick Independent, Dependent, All, or type claim numbers such as 1, 5-9. You can change this for each patent.</li>
-      <li><b>Pick a method and press Build.</b> Each claim is split into lines, and every line is matched to sentences from the <i>Detailed Description</i> only. Background, Summary and Abstract are never used.</li>
-      <li><b>Check and edit.</b> Every passage is copied word for word from the patent, never rewritten. Click any cell to edit it. Empty cells mean nothing matched well.</li>
-      <li><b>Download.</b> Save the chart as a Word file in claim chart layout.</li>
-    </ol>
-    <p class="tip"><b>Reading the small grey label under a passage:</b> "matched 75% of claim words" means 75% of the important words in that claim line appear in that sentence. It is only shown on screen and is not saved in the Word file. A high percentage is a good sign, but always read the passage yourself, because a sentence can contain the right words and still not support the claim.</p>
-  </section>
-
-  <section class="card" aria-labelledby="h-set">
-    <h2 id="h-set">Report details</h2>
-    <div class="grid">
-      <div><label class="f" for="in-title">Report title</label><input type="text" id="in-title" value="Claim Chart"></div>
-      <div><label class="f" for="in-by">Performed by</label><input type="text" id="in-by" placeholder="Your name"></div>
-      <div><label class="f" for="in-date">Date</label><input type="text" id="in-date"></div>
-      <div><label class="f" for="in-org">Company name (shown when no logo)</label><input type="text" id="in-org" placeholder="Optional"></div>
-    </div>
-    <div class="logo-row" style="margin-top:12px">
-      <button class="btn sm" id="btn-logo" type="button">Add logo</button>
-      <input type="file" id="file-logo" accept="image/*" hidden>
-      <img id="logo-prev" alt="Logo preview" hidden>
-      <button class="btn sm" id="btn-logo-x" type="button" hidden>Remove logo</button>
-      <span class="hint">Optional. Appears top left of the Word file.</span>
-    </div>
-    <div style="margin-top:16px">
-      <label class="f">Claims to chart for every patent (you can override per patent)</label>
-      <div class="seg" id="seg-default" role="group" aria-label="Default claim scope"></div>
-      <input type="text" id="in-default-custom" placeholder="Claim numbers, for example 1, 5-9, 12" style="max-width:320px;margin-left:8px;display:none">
-    </div>
-    <div class="opts" style="display:block">
-      <div class="set">
-        <label class="f" for="o-mode">1. How should passages be found?</label>
-        <select id="o-mode">
-          <option value="keyword">Keyword matching (free, works offline)</option>
-          <option value="semantic">Semantic matching (free, downloads a small model once)</option>
-          <option value="paste">Copy and paste with my own chatbot (free)</option>
-          <option value="api">My own API key or local AI (Gemini, Groq, Ollama...)</option>
-          <option value="claude">Not satisfied with the results? Use the Claude version (opens a new page)</option>
-        </select>
-        <p class="tip" id="mode-help"></p>
-      </div>
-      <div id="api-box" hidden style="margin:8px 0">
-        <label>Service <select id="api-prov"></select></label>
-        <label>Model <input type="text" id="api-model" style="width:230px"></label>
-        <label>Address <input type="text" id="api-base" style="width:290px"></label>
-        <label>Key <input type="password" id="api-key" style="width:240px" autocomplete="off"></label>
-        <label><input type="checkbox" id="api-rem"> Remember the key in this browser</label>
-        <p class="tip">The key stays in this browser and is only sent to the service you choose. Model names and free limits change, so check the service's site.</p>
-      </div>
-      <div class="set" id="set-match">
-        <label class="f" for="o-min">2. Minimum match <input type="number" id="o-min" min="20" max="100" step="5" value="50" style="width:64px"> %</label>
-        <p class="tip">How many of the important words in a claim line a description sentence must contain before it is shown. Filler words such as "a", "the", "comprising" and "wherein" do not count.<br>
-        <b>Higher (70 to 100):</b> fewer, stricter passages and more empty cells. <b>Lower (30 to 50):</b> more passages, but some may be loosely related.<br>
-        Start at 50. If a claim line has no passage, lower it. If there are too many unrelated passages, raise it.</p>
-      </div>
-      <div class="set">
-        <label class="f" for="o-top">3. Passages per claim line <input type="number" id="o-top" min="1" max="6" value="3" style="width:56px"></label>
-        <p class="tip">The most passages shown for each claim line, best match first. Use 1 for a short chart, 3 to 5 if you want to compare several supporting sentences.</p>
-      </div>
-      <div class="set">
-        <label><input type="checkbox" id="o-cites" checked> Show the paragraph number, such as [0045], before each passage</label>
-        <label><input type="checkbox" id="o-meta" checked> Fill the bibliographic block (assignee, title, dates) from the PDF's first page</label>
-      </div>
-    </div>
-  </section>
 
   <style>
   .drop{border:1.5px dashed var(--line);border-radius:9px;padding:22px;text-align:center;cursor:pointer;background:var(--bg)}
@@ -143,12 +87,18 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   .tip{font-size:12px;color:var(--mute);margin-top:12px}
   </style>
   <section class="card" aria-labelledby="h-pat">
-    <h2 id="h-pat">Patents <span id="pat-count" style="font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
-    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add patent PDFs"><b>Add patent PDFs</b><span class="hint">Click or drop several at once. They appear in the order you add them, and the chart keeps that order.</span></div>
+    <h2 id="h-pat">1. Add patents <span id="pat-count" style="font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add patent PDFs"><b>Drop patent PDFs here, or click to choose</b><span class="hint">One or several. They need selectable text, not scanned images.</span></div>
     <input type="file" id="file-pdf" accept="application/pdf,.pdf" multiple hidden>
+    <form id="num-form" class="numrow">
+      <label class="hint" for="in-num">or enter patent number</label>
+      <input type="text" id="in-num" placeholder="US11123143B2" autocomplete="off">
+      <button class="btn" type="submit">Add</button>
+    </form>
+    <div class="msg" id="num-msg" role="status" aria-live="polite"></div>
     <div id="plist"></div>
-    <p class="tip">PDFs need selectable text. Scanned image-only PDFs cannot be read.</p>
   </section>
+
 
   <style>
   .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -158,7 +108,12 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   .msg.bad{color:var(--bad)}.msg.warn{color:var(--warn)}
   </style>
   <section class="card" aria-labelledby="h-run">
-    <h2 id="h-run">Build</h2>
+    <h2 id="h-run">2. Build</h2>
+    <div class="claimrow">
+      <span class="hint">Claims to chart</span>
+      <div class="seg" id="seg-default" role="group" aria-label="Claims to chart"></div>
+      <input type="text" id="in-default-custom" placeholder="1, 5-9, 12" aria-label="Claim numbers" style="max-width:200px;display:none">
+    </div>
     <div class="bar">
       <button class="btn pri" id="btn-build" type="button">Build claim chart</button>
       <button class="btn" id="btn-stop" type="button" hidden>Stop</button>
@@ -176,8 +131,73 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
     </div>
     <div class="prog" id="prog" hidden><i id="prog-i"></i></div>
     <div class="msg" id="msg" role="status" aria-live="polite"></div>
-    <p class="tip" id="claude-hint">Not satisfied with the results? <a href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600;text-decoration:underline">Use the Claude version</a> (AI-assisted, needs a Claude account, uses your own Claude usage).</p>
   </section>
+
+  <details class="more card"><summary>Report details (optional)</summary>
+    <div class="grid">
+      <div><label class="f" for="in-title">Report title</label><input type="text" id="in-title" value="Claim Chart"></div>
+      <div><label class="f" for="in-by">Performed by</label><input type="text" id="in-by" placeholder="Your name"></div>
+      <div><label class="f" for="in-date">Date</label><input type="text" id="in-date"></div>
+      <div><label class="f" for="in-org">Company name (shown when no logo)</label><input type="text" id="in-org" placeholder="Optional"></div>
+    </div>
+    <div class="logo-row" style="margin-top:12px">
+      <button class="btn sm" id="btn-logo" type="button">Add logo</button>
+      <input type="file" id="file-logo" accept="image/*" hidden>
+      <img id="logo-prev" alt="Logo preview" hidden>
+      <button class="btn sm" id="btn-logo-x" type="button" hidden>Remove logo</button>
+      <span class="hint">Optional. Appears top left of the Word file.</span>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="o-cites" checked> Show paragraph numbers such as [0045]</label>
+      <label><input type="checkbox" id="o-meta" checked> Fill assignee, title and dates from the first page</label>
+      <label><input type="checkbox" id="o-nums"> Add the reference numerals table to the Word file</label>
+    </div>
+  </details>
+  <details class="more card"><summary>Matching settings</summary>
+    <div id="set-smart">
+      <div class="set" style="margin-top:0">
+        <label class="f" for="o-min">How close should a match be?</label>
+        <select id="o-min">
+          <option value="70">Strict: fewer passages, closest wording</option>
+          <option value="45" selected>Balanced: best for most patents</option>
+          <option value="30">Broad: more passages, some loosely related</option>
+        </select>
+      </div>
+      <div class="set">
+        <label class="f" for="o-top">Most passages per claim line</label>
+        <select id="o-top"><option>1</option><option selected>2</option><option>3</option><option>5</option></select>
+      </div>
+      <div class="checks"><label><input type="checkbox" id="o-mark" checked> Highlight matching words on screen</label></div>
+    </div>
+    <div class="set">
+      <label class="f" for="o-mode">Matching method</label>
+      <select id="o-mode">
+        <option value="smart">Free smart matching (recommended)</option>
+        <option value="paste">Copy and paste with my own chatbot, such as ChatGPT</option>
+        <option value="api">My own API key, or Ollama on this computer</option>
+      </select>
+      <p class="tip" id="paste-help" hidden>Press Build to get a prompt. Paste it into your chatbot, then paste the reply back. Only word for word patent text is kept.</p>
+      <div id="api-box" hidden>
+        <div class="apig">
+          <label><span class="hint">Service</span><select id="api-prov"></select></label>
+          <label><span class="hint">Model</span><input type="text" id="api-model"></label>
+          <label><span class="hint">Address</span><input type="text" id="api-base"></label>
+          <label><span class="hint">Key</span><input type="password" id="api-key" autocomplete="off"></label>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="api-rem"> Remember the key in this browser</label></div>
+        <p class="tip">Your key is sent only to the service you choose. The patent text is sent there too.</p>
+      </div>
+    </div>
+  </details>
+  <details class="more card guide"><summary>How it works</summary>
+    <ol>
+      <li><b>Add patents.</b> Drop the PDFs. If you only have the number, enter it, open the patent from the link shown, download its PDF and add it.</li>
+      <li><b>Build.</b> Each claim is split into lines. Every line is compared with the Detailed Description by word, by word family (insert, inserting) and by common patent synonyms (hold, retain, secure).</li>
+      <li><b>Check.</b> Read the passages, open "More suggestions" to add another one, or click a cell to edit it. Part names and numbers, such as "cone 20, FIG. 2", appear under each claim line.</li>
+      <li><b>Download</b> the Word file. Highlights, notes and suggestions stay on screen only.</li>
+    </ol>
+    <p class="tip">The percentage shows how many of the claim line's important words appear in the passage. Synonyms count a little less than exact words. Always read the passage: the right words do not always mean the claim is supported.</p>
+  </details>
 
   <style>
   .chart-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:26px}
@@ -206,6 +226,14 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
   .quote{font-style:italic;font-size:12px;color:#333;margin-top:4px}
   .lvl{display:inline-block;font:600 10px var(--sans);text-transform:uppercase;letter-spacing:.04em;padding:1px 5px;border-radius:3px;margin-left:6px;vertical-align:1px}
   .lvl.explicit{background:#dff1e5;color:#1f6b3a}.lvl.implicit{background:#fbefcf;color:#8a5a00}.lvl.none{background:#f6dcdc;color:#a12626}
+  .paper mark{background:#fff0a8;color:inherit;border-radius:2px}.paper mark.s{background:#dcebfa}.paper mark.n{background:#d5f0dc;font-weight:700}
+  .paper .note{font:12px var(--sans);color:#666;margin-top:5px}.paper .note.bad{color:#a12626}
+  .paper .parts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.paper .parts span{font:11.5px var(--sans);background:#e9f5ec;color:#1f5c35;border-radius:4px;padding:1px 6px}
+  .paper details summary{font:500 12px var(--sans);color:#1d4f7c;cursor:pointer;margin-top:6px}
+  .paper .sg{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;border-top:1px solid #ddd;padding:6px 0;margin-top:4px;color:#333}
+  .paper .sg .btn{background:#fff;color:#111;border-color:#bbb;font-family:var(--sans)}
+  .paper .nums{margin-top:12px}.paper .nums table{margin-top:8px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:8px}.legend mark{color:#111;border-radius:2px;padding:0 4px;background:#fff0a8}.legend mark.s{background:#dcebfa}.legend mark.n{background:#d5f0dc}
   .pv-sep{height:26px}
   .empty{padding:26px;text-align:center;color:var(--mute)}
   </style>
@@ -213,23 +241,20 @@ label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
     <h2>Claim chart</h2>
     <div class="bar"><span class="hint">Click any text in the chart to edit it.</span><button class="btn pri" id="btn-dl" type="button">Download Word file</button></div>
   </div>
+  <div class="legend" id="legend" hidden><span><mark>same word</mark></span><span><mark class="s">synonym</mark></span><span><mark class="n">part number</mark></span></div>
   <div class="msg" id="dl-msg" role="status" aria-live="polite"></div>
   <div id="chart"></div>
+  <p class="tip" id="after" hidden>Want deeper matching by meaning? <a href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer" style="color:var(--ac);font-weight:500">Build this chart with Claude AI</a></p>
 </div>
 
-<footer id="site-foot" style="max-width:980px;margin:18px auto 30px;padding:0 16px;font-size:13px;color:var(--mute);text-align:center;line-height:1.7">
-  Built by <b>Abhishek Prajapati, IP Professional</b> &middot; <a href="https://www.linkedin.com/in/medtechabhishek" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600;text-decoration:underline">linkedin.com/in/medtechabhishek</a><br>
-  Free version: <a href="https://prajapatiabhishek.github.io/patent-claim-chart-offline/" style="color:inherit;font-weight:600;text-decoration:underline">prajapatiabhishek.github.io/patent-claim-chart-offline</a> &middot; Source code: <a href="https://github.com/prajapatiabhishek/patent-claim-chart-offline" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600;text-decoration:underline">GitHub</a><br>
-  Not happy with the results? You can also paste the claims and the detailed description into ChatGPT or any other AI chatbot.<br>
-  To use it on Claude, the artifact link is: <a href="https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600;text-decoration:underline">claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3</a>
-</footer>
+<footer style="max-width:1040px;margin:0 auto 28px;padding:0 20px;font-size:13px;color:var(--mute);text-align:center">Built by <a href="https://www.linkedin.com/in/medtechabhishek" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600">Abhishek Prajapati, IP Professional</a></footer>
 <script src="vendor/pdf.min.js"></script>
 <script src="vendor/docx.umd.js"></script>
 <script src="vendor/jszip.min.js"></script>
+<script src="thesaurus.js"></script>
 <script src="matcher.js"></script>
 <script src="parser.js"></script>
 <script src="llm.js"></script>
-<script src="semantic.js"></script>
 <script src="docxgen.js"></script>
 <script src="app.js"></script>
 </body>

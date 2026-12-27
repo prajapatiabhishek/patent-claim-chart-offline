@@ -160,6 +160,18 @@
       });
 
       children.push(new Table({ width: { size: W.page, type: WidthType.DXA }, columnWidths: [W.cNo, W.cText, W.cMean], rows: claimRows }));
+
+      if (p.elements && p.elements.length) {
+        var EW = [1600, 6400, 3000, 4438];
+        children.push(para([run('Reference Numerals:', { bold: true })], { before: 200, after: 80, keepNext: true }));
+        var eRow = function (vals, head) {
+          return new TableRow({ tableHeader: !!head, cantSplit: true, children: vals.map(function (v, k) {
+            return cell([para([run(v, { bold: !!head })], { after: 0 })], { width: EW[k], fill: head ? GREY : undefined, borders: line });
+          }) });
+        };
+        children.push(new Table({ width: { size: W.page, type: WidthType.DXA }, columnWidths: EW,
+          rows: [eRow(['No.', 'Part', 'Figures', 'Paragraphs'], true)].concat(p.elements.map(function (e) { return eRow([e.num, e.name, e.figs, e.paras]); })) }));
+      }
     });
 
     return new Document({
@@ -167,7 +179,13 @@
       styles: { default: { document: { run: { font: FONT, size: 22 } } } },
       sections: [{
         properties: { page: { size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE }, margin: { top: 700, right: 700, bottom: 800, left: 700, footer: 300 } } },
-        footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], font: 'Arial', size: 18 })] })] }) },
+        footers: { default: new Footer({ children: [
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], font: 'Arial', size: 18 })] }),
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [
+            new TextRun({ text: 'Claim Chart Builder by Abhishek Prajapati, IP Professional  |  ', font: 'Arial', size: 16, color: '555555' }),
+            new ExternalHyperlink({ link: 'https://www.linkedin.com/in/medtechabhishek', children: [new TextRun({ text: 'linkedin.com/in/medtechabhishek', font: 'Arial', size: 16, color: '0563C1', underline: {} })] })
+          ] })
+        ] }) },
         children: children
       }]
     });

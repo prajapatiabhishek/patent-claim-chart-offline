@@ -5,6 +5,7 @@
   var BATCH_LINES = 24;
   function modeOf() { return $('o-mode').value; }
   function batchSize() { var m = modeOf(); return m === 'paste' ? 80 : m === 'api' ? BATCH_LINES : 100000; }
+  function strictness() { return Number($('o-min').value) / 100; }
 
   var S = { patents: [], defScope: 'independent', defCustom: '', logo: null, busy: false, ctl: null, sample: undefined, nextId: 1, showChart: false, queue: Promise.resolve() };
   var $ = function (id) { return document.getElementById(id); };
@@ -79,16 +80,47 @@
   }
 
   /* ---------- patents ---------- */
-  function addFiles(files) {
+  function addFiles(files, target) {
     Array.prototype.forEach.call(files, function (f) {
       if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') return;
-      var p = { id: S.nextId++, file: f, name: f.name, status: 'reading', page: 0, pages: 0, pubNo: P.extractPubNo(f.name, ''), claims: [], scope: 'inherit', custom: '',
-        meta: { assignee: '', title: '', filingDate: '', pubDate: '', inventor: '', priority: '', maint: '', abstract: '' }, metaDone: false,
-        figure: null, results: {}, errors: [], warnings: [], description: '', front: '', paraCount: 0 };
+      var no = P.extractPubNo(f.name, '');
+      var wait = target && target.status === 'need' ? target : S.patents.filter(function (x) { return x.status === 'need' && no && samePub(x.pubNo, no); })[0];
+      if (wait) {
+        wait.file = f; wait.name = f.name; wait.status = 'reading';
+        S.queue = S.queue.then(function () { return parsePatent(wait); });
+        return;
+      }
+      var p = newPatent(f, f.name, 'reading', no);
       S.patents.push(p);
       S.queue = S.queue.then(function () { return parsePatent(p); });
     });
     renderPatents();
+  }
+
+  /* same publication, also when the kind code (B2, A1) is missing on one side */
+  function samePub(a, b) {
+    function base(x) { return P.normPub(x).replace(/[A-Z]\d?$/, ''); }
+    var ka = P.normPub(a), kb = P.normPub(b);
+    return ka === kb || (base(a) === base(b) && (ka === base(a) || kb === base(b)));
+  }
+
+  function addNumbers(text) {
+    var msg = $('num-msg'), bad = []; msg.textContent = ''; msg.className = 'msg';
+    text.split(/[;\n]+|,\s+|\s+(?=[A-Za-z]{2}\s?\d)/).map(function (t) { return P.normPub(t); }).filter(Boolean).forEach(function (n) {
+      if (/^\d{7,11}([AB]\d?)?$/.test(n)) n = 'US' + n;
+      if (!/^[A-Z]{2}\d{4,13}[A-Z]?\d?$/.test(n)) { bad.push(n); return; }
+      if (S.patents.some(function (p) { return p.pubNo && samePub(p.pubNo, n); })) return;
+      S.patents.push(newPatent(null, '', 'need', n));
+    });
+    if (bad.length) { msg.className = 'msg bad'; msg.textContent = 'Not a patent number: ' + bad.join(', ') + '. Use a form like US11123143B2.'; }
+    renderPatents(); updateEstimate();
+    return !bad.length;
+  }
+
+  function newPatent(f, name, status, no) {
+    return { id: S.nextId++, file: f, name: name, status: status, page: 0, pages: 0, pubNo: no, claims: [], scope: 'inherit', custom: '',
+        meta: { assignee: '', title: '', filingDate: '', pubDate: '', inventor: '', priority: '', maint: '', abstract: '' }, metaDone: false,
+        figure: null, results: {}, errors: [], warnings: [], description: '', descNorm: '', front: '', paraCount: 0 };
   }
 
   async function parsePatent(p) {
@@ -156,10 +188,17 @@
         h('button', { class: 'btn sm', type: 'button', text: 'Remove', onclick: function () { removePatent(i); } })
       );
       var card = h('div', { class: 'pc' }, head);
-      if (p.status === 'reading') card.appendChild(h('div', { class: 'st', 'data-st': p.id, text: 'Reading PDF…' }));
+      if (p.status === 'need') {
+        var pick = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true, onchange: function (e) { addFiles(e.target.files, p); } });
+        card.appendChild(h('div', { class: 'st', text: 'This page cannot download patents by itself. Open the patent, press "Download PDF" there, then add the file here.' }));
+        card.appendChild(h('div', { class: 'pc-row' },
+          h('a', { class: 'btn sm', href: 'https://patents.google.com/patent/' + encodeURIComponent(p.pubNo) + '/en', target: '_blank', rel: 'noopener noreferrer', text: 'Open on Google Patents' }),
+          h('button', { class: 'btn sm pri', type: 'button', text: 'Add its PDF', onclick: function () { pick.click(); } }), pick));
+      }
+      else if (p.status === 'reading') card.appendChild(h('div', { class: 'st', 'data-st': p.id, text: 'Reading PDF…' }));
       else if (p.status === 'error') card.appendChild(h('div', { class: 'st bad', text: p.error }));
       else {
-        var sel = selected(p);
+        var sel = selected(p), det = null;
         var ind = p.claims.filter(function (c) { return c.type === 'independent'; }).length;
         card.appendChild(h('div', { class: 'st', text: p.claims.length + ' claims found (' + ind + ' independent, ' + (p.claims.length - ind) + ' dependent). Description: ' + p.descNorm.length.toLocaleString() + ' characters, ' + p.paraCount + ' numbered paragraphs.' }));
         p.warnings.forEach(function (w) { card.appendChild(h('div', { class: 'st warn', text: w })); });
@@ -171,14 +210,15 @@
           });
           var row = h('div', { class: 'pc-row' }, h('span', { class: 'hint', text: 'Claims:' }), seg);
           if (p.scope === 'custom') row.appendChild(h('input', { type: 'text', value: p.custom, placeholder: '1, 5-9, 12', 'aria-label': 'Claim numbers', style: 'max-width:200px', onchange: function (e) { p.custom = e.target.value; renderPatents(); updateEstimate(); renderChart(); } }));
-          card.appendChild(row);
+          det = h('details', { class: 'more', style: 'margin-top:8px', open: !!p.open, ontoggle: function (e) { p.open = e.target.open; } }, h('summary', { class: 'hint', text: 'Change claims or add a figure for this patent' }), row);
+          card.appendChild(det);
           var chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Pick individual claims' });
           var on = {}; sel.forEach(function (c) { on[c.no] = true; });
           p.claims.forEach(function (c) {
             chips.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!on[c.no]), title: c.text.slice(0, 140), onclick: function () { toggleClaim(p, c.no); } },
               String(c.no), h('small', { text: c.type === 'independent' ? 'ind' : 'dep' })));
           });
-          card.appendChild(chips);
+          det.appendChild(chips);
           card.appendChild(h('div', { class: 'st', text: sel.length + ' of ' + p.claims.length + ' claims selected, ' + lineCount(sel) + ' claim lines.' }));
         }
         var figRow = h('div', { class: 'pc-row' });
@@ -192,7 +232,7 @@
           figRow.appendChild(h('img', { src: p.figure.url, alt: 'Figure for ' + (p.pubNo || p.name), style: 'height:34px;border:1px solid var(--line);border-radius:3px;background:#fff' }));
           figRow.appendChild(h('button', { class: 'btn sm', type: 'button', text: 'Remove', onclick: function () { p.figure = null; renderPatents(); renderChart(); } }));
         }
-        card.appendChild(figRow);
+        (det || card).appendChild(figRow);
       }
       box.appendChild(card);
     });
@@ -216,14 +256,14 @@
   }
   function updateEstimate() {
     var n = totalBatches();
-    var md = modeOf();
-    $('est').textContent = !n ? '' : md === 'keyword' ? 'Runs on your computer. No internet, AI or account needed.' : md === 'semantic' ? 'Runs on your computer. The small model downloads once.' : md === 'paste' ? 'About ' + n + ' copy-and-paste step' + (n > 1 ? 's' : '') + ' with your own chatbot.' : 'About ' + n + ' call' + (n > 1 ? 's' : '') + ' to your chosen AI service.';
+var md = modeOf();
+    $('est').textContent = !n ? '' : md === 'smart' ? 'Free. Runs on your computer.' : md === 'paste' ? n + ' copy and paste step' + (n > 1 ? 's' : '') + '.' : 'About ' + n + ' call' + (n > 1 ? 's' : '') + ' to your AI service.';
     $('btn-build').disabled = S.busy || !S.patents.some(function (p) { return p.status === 'ready'; });
     var any = S.patents.some(function (p) { return Object.keys(p.results).length; });
     $('btn-redo').hidden = !any || S.busy;
   }
 
-  /* ---------- Claude calls ---------- */
+  /* ---------- finding passages ---------- */
   function say(text, cls) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (cls ? ' ' + cls : ''); }
   function setProg(done, total) { $('prog').hidden = !total; $('prog-i').style.width = total ? Math.round(done / total * 100) + '%' : '0'; }
 
@@ -261,19 +301,14 @@
   function apiCfg() { return { provider: $('api-prov').value === 'gemini' ? 'gemini' : 'openai', model: $('api-model').value.trim(), base: $('api-base').value.trim(), key: $('api-key').value.trim() }; }
 
   async function runBatch(p, batch, depth) {
-    var md = modeOf(), top = Number($('o-top').value) || 3, min = (Number($('o-min').value) || 50) / 100;
+    var md = modeOf(), top = Number($('o-top').value) || 3, min = strictness();
     var ix = p.ix || (p.ix = Matcher.index(p.descNorm));
-    if (md === 'keyword') {
-      batch.forEach(function (c) { var arr = p.results[c.no] = p.results[c.no] || []; for (var i = 0; i < c.lines.length; i++) arr[i] = Matcher.matchLine(ix, c.lines[i], { top: top, min: min }); });
+    if (md === 'smart') {
+      batch.forEach(function (c) {
+        var arr = p.results[c.no] = p.results[c.no] || [];
+        for (var i = 0; i < c.lines.length; i++) if (!arr[i] || arr[i].edited == null) arr[i] = Matcher.matchLine(ix, c.lines[i], { top: top, min: min });
+      });
       stopCheck(); await tick(); return;
-    }
-    if (md === 'semantic') {
-      for (var k = 0; k < batch.length; k++) {
-        var c = batch[k];
-        var res = await Semantic.matchLines(p, ix, c.lines, { top: top, minSim: Math.max(0.15, min - 0.15) }, function (t) { say(t); });
-        p.results[c.no] = res; stopCheck();
-      }
-      return;
     }
     var ctx = P.chainContext(p.claims, batch), text = LLM.prompt(p, batch, ctx);
     if (md === 'paste') {
@@ -312,6 +347,7 @@
 
   async function build() {
     if (S.busy) return;
+    if (!S.patents.some(function (p) { return p.status === 'ready' && selected(p).length; })) { say('Add a patent PDF first, with at least one claim selected.', 'warn'); return; }
     S.showChart = true; renderChart();
     S.busy = true; S.ctl = new AbortController();
     $('btn-build').hidden = true; $('btn-stop').hidden = false; $('btn-redo').hidden = true;
@@ -337,7 +373,7 @@
         }
       }
       var errs = S.patents.reduce(function (n, p) { return n + p.errors.length; }, 0);
-      say(errs ? 'Finished with ' + errs + ' problem' + (errs > 1 ? 's' : '') + ' (shown in the chart). Press Build again to retry the missing lines.' : 'Chart ready. Every passage is copied from the patent text. Check the matches, edit anything you like, then download.', errs ? 'warn' : '');
+      say(errs ? 'Finished with ' + errs + ' problem' + (errs > 1 ? 's' : '') + ' (shown in the chart). Press Build again to retry the missing lines.' : 'Chart ready. Check the passages, then download the Word file.', errs ? 'warn' : '');
     } catch (e) {
       var c = e && e.code;
       if (c === 'cancelled') say('Stopped. Lines already built are kept. Press Build to continue where you left off.');
@@ -358,10 +394,51 @@
     return el;
   }
 
+  function level(n) { return n >= 75 ? 'strong' : n >= 50 ? 'good' : 'weak'; }
+
+  /* same text as before, with the matching words marked (screen only) */
+  function paint(el, p, line, text) {
+    el.textContent = '';
+    if (!text || !p.ix || !$('o-mark').checked) { el.textContent = text; return el; }
+    var at = 0;
+    Matcher.marks(p.ix, line, text).forEach(function (m) {
+      el.appendChild(document.createTextNode(text.slice(at, m.at)));
+      el.appendChild(h('mark', { class: m.kind, text: text.slice(m.at, m.end) }));
+      at = m.end;
+    });
+    el.appendChild(document.createTextNode(text.slice(at)));
+    return el;
+  }
+
+  function suggestions(p, r, line) {
+    var box = h('details', { class: 'sug', open: !!r.open || !r.items.length && r.edited == null, ontoggle: function (e) { r.open = e.target.open; } },
+      h('summary', { text: 'More suggestions (' + r.more.length + ')' }));
+    r.more.forEach(function (it, k) {
+      box.appendChild(h('div', { class: 'sg' }, paint(h('div'), p, line, (it.label ? it.label + ' ' : '') + it.text),
+        h('button', { class: 'btn sm', type: 'button', text: 'Add', onclick: function () {
+          r.more.splice(k, 1);
+          if (r.edited != null) r.edited = (r.edited ? r.edited + '\n\n' : '') + ($('o-cites').checked && it.label ? it.label + ' ' : '') + it.text;
+          else r.items.push(it);
+          r.open = true; renderChart();
+        } })));
+    });
+    return box;
+  }
+
+  function numerals(p) {
+    var t = h('table', { class: 'ct' }, h('tr', null, h('th', { text: 'No.' }), h('th', { text: 'Part' }), h('th', { text: 'Figures' }), h('th', { text: 'Paragraphs' })));
+    p.ix.elements.forEach(function (e) {
+      t.appendChild(h('tr', null, h('td', { text: e.num }), h('td', { text: e.name }), h('td', { text: figText(e) }), h('td', { text: e.paras.join(', ') })));
+    });
+    return h('details', { class: 'nums', open: !!p.numsOpen, ontoggle: function (e) { p.numsOpen = e.target.open; } }, h('summary', { text: 'Reference numerals in this patent (' + p.ix.elements.length + ')' }), t);
+  }
+  function figText(e) { return e.figs.length ? 'FIG. ' + e.figs.join(', ') : ''; }
+
   function renderChart() {
     var box = $('chart');
     var ready = S.patents.filter(function (p) { return p.status === 'ready'; });
     $('chart-head').hidden = !(S.showChart && ready.length);
+    $('legend').hidden = $('chart-head').hidden || !$('o-mark').checked; $('after').hidden = $('chart-head').hidden || S.busy;
     box.textContent = '';
     if (!(S.showChart && ready.length)) return;
 
@@ -395,22 +472,31 @@
           var r = (p.results[c.no] = p.results[c.no] || [])[li];
           var tr = h('tr');
           if (li === 0) tr.appendChild(h('td', { class: 'no', rowspan: String(c.lines.length) }, String(c.no), h('em', { text: c.type === 'dependent' ? 'dep. on ' + c.dependsOn : 'indep.' })));
-          tr.appendChild(h('td', { class: 'tx', text: ln }));
+          var tx = h('td', { class: 'tx', text: ln }), parts = p.ix ? Matcher.elementsIn(p.ix, ln) : [];
+          if (parts.length) tx.appendChild(h('div', { class: 'parts' }, parts.map(function (e) {
+            return h('span', { title: e.paras.length ? 'Described in ' + e.paras.join(', ') : '', text: e.name + ' ' + e.num + (e.figs.length ? ', FIG. ' + e.figs.join(', ') : '') });
+          })));
+          tr.appendChild(tx);
           var mn = h('td', { class: 'mn' });
           function ensure() { if (!p.results[c.no][li]) p.results[c.no][li] = { items: [], dropped: 0, edited: null }; return p.results[c.no][li]; }
           var mean = h('div', { class: 'ed', 'data-ph': S.busy ? 'Waiting…' : 'Description text' });
-          mean.textContent = descText(r);
+          paint(mean, p, ln, descText(r));
           mean.style.whiteSpace = 'pre-wrap';
           edit(mean, null, function (v) { ensure().edited = v; });
           mn.appendChild(mean);
-          if (r && r.edited == null && !r.items.length) mn.appendChild(h('span', { class: 'lvl none', text: S.busy ? '' : 'Nothing matched well. Lower the minimum match, or type text here.' }));
-          if (r && r.edited == null && r.items.length) mn.appendChild(h('span', { class: 'lvl', title: 'Shown on screen only', text: (r.sem ? 'similarity ' : 'matched ') + r.items.map(function (it) { return it.cov + '%'; }).join(', ') + (r.sem ? '' : ' of claim words') }));
-          if (r && r.dropped) mn.appendChild(h('span', { class: 'lvl implicit', text: r.dropped + ' dropped: not exact text' }));
+          if (r && r.edited == null && !S.busy) {
+            if (!r.items.length) mn.appendChild(h('div', { class: 'note', text: r.more && r.more.length ? 'No strong match. See the suggestions below.' : 'No match in the description.' }));
+            else if (r.free) mn.appendChild(h('div', { class: 'note', text: 'Match: ' + r.items.map(function (it) { return level(it.cov) + ' (' + it.cov + '%)'; }).join(', ') }));
+            if (r.missing && r.missing.length) mn.appendChild(h('div', { class: 'note bad', text: 'Not found in the description: ' + r.missing.join(', ') }));
+            if (r.dropped) mn.appendChild(h('div', { class: 'note', text: r.dropped + ' passage' + (r.dropped > 1 ? 's' : '') + ' removed, not word for word.' }));
+          }
+          if (r && r.more && r.more.length) mn.appendChild(suggestions(p, r, ln));
           tr.appendChild(mn);
           ct.appendChild(tr);
         });
       });
       paper.appendChild(ct);
+      if (p.ix && p.ix.elements.length) paper.appendChild(numerals(p));
       if (p.errors.length) paper.appendChild(h('div', { style: 'color:#a12626;font:12.5px var(--sans);margin-top:6px', text: p.errors.join(' ') }));
       if (idx < ready.length - 1) paper.appendChild(h('div', { class: 'pv-sep' }));
     });
@@ -427,7 +513,8 @@
         var sel = selected(p);
         return {
           pubNo: p.pubNo, assignee: p.meta.assignee, title: p.meta.title, filingDate: p.meta.filingDate, pubDate: p.meta.pubDate, inventor: p.meta.inventor,
-          priority: p.meta.priority, maint: p.meta.maint, abstract: p.meta.abstract, figure: p.figure, claimsLabel: P.scopeLabel(sel),
+          priority: p.meta.priority, maint: p.meta.maint, abstract: p.meta.abstract, figure: p.figure,
+          elements: $('o-nums').checked && p.ix ? p.ix.elements.map(function (e) { return { num: e.num, name: e.name, figs: figText(e), paras: e.paras.join(', ') }; }) : [], claimsLabel: P.scopeLabel(sel),
           claims: sel.map(function (c) {
             return { no: c.no, type: c.type, dependsOn: c.dependsOn, lines: c.lines.map(function (t, i) { var r = (p.results[c.no] || [])[i]; return { text: t, text_desc: descText(r) }; }) };
           })
@@ -444,9 +531,8 @@
       var blob = await window.docx.Packer.toBlob(doc);
       if (window.JSZip) { try { blob = await CD.fixPackage(window.JSZip, blob); } catch (zerr) { /* keep the original file */ } }
       var name = ($('in-title').value || 'Claim Chart').replace(/[^A-Za-z0-9 ._-]+/g, '').trim().replace(/\s+/g, '_') || 'Claim_Chart';
-      var dl = (window.claude && window.claude.use) ? await window.claude.use('downloads').catch(function () { return null; }) : null;
-      if (dl) await dl.save({ filename: name + '.docx', data: blob });
-      else { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.docx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000); }
+      var link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = name + '.docx';
+      document.body.appendChild(link); link.click(); link.remove(); setTimeout(function () { URL.revokeObjectURL(link.href); }, 4000);
       msg.textContent = 'Word file saved.';
     } catch (e) {
       if (e && e.code === 'declined') { msg.textContent = 'Download cancelled.'; return; }
@@ -476,19 +562,16 @@
     prov.addEventListener('change', fillPreset);
     function saveApi() { try { if ($('api-rem').checked) localStorage.setItem('ccb_api', JSON.stringify({ prov: prov.value, model: $('api-model').value, base: $('api-base').value, key: $('api-key').value })); else localStorage.removeItem('ccb_api'); } catch (e) {} }
     ['api-prov', 'api-model', 'api-base', 'api-key', 'api-rem'].forEach(function (id) { $(id).addEventListener('change', saveApi); });
-    var HELP = {
-      keyword: 'Compares the important words in each claim line with every sentence of the description (word endings are ignored, so "insert" matches "inserting"). Free, instant, private, and works offline. It does not know synonyms, so "hold" will not match "retain".',
-      semantic: 'Uses a small free language model that runs in your browser to match by meaning, so synonyms can match. The first use downloads about 25 MB, then it is kept by the browser. Slower than keyword matching. The Minimum match is applied to meaning similarity, with a lower floor.',
-      paste: 'No account or key needed beyond your normal chatbot login. The tool writes a prompt, you paste it into ChatGPT, Gemini, Claude or similar, then paste the reply back. Only sentences found exactly in the patent are kept, so a chatbot cannot add its own words.',
-      api: 'Sends the claims and description to the AI service you choose, using your own key (or an AI running on your computer such as Ollama). Best matching quality, but it needs internet for hosted services, and the usage is billed to your key. Only exact patent text is kept.'
-    };
-    function showHelp() { $('mode-help').textContent = HELP[modeOf()] || ''; $('set-match').style.opacity = modeOf() === 'keyword' || modeOf() === 'semantic' ? '1' : '.5'; }
-    showHelp();
-    var lastMode = $('o-mode').value;
     $('o-mode').addEventListener('change', function () {
-      if (modeOf() === 'claude') { window.open('https://claude.ai/artifact/7kbsVFKMbdQ6XZiKKHkLS3', '_blank', 'noopener'); $('o-mode').value = lastMode; return; }
-      lastMode = modeOf(); $('api-box').hidden = modeOf() !== 'api'; showHelp(); updateEstimate();
+      $('api-box').hidden = modeOf() !== 'api'; $('paste-help').hidden = modeOf() !== 'paste'; $('set-smart').hidden = modeOf() !== 'smart'; updateEstimate();
     });
+    $('o-mark').addEventListener('change', renderChart);
+    function rematch() {
+      if (S.busy || modeOf() !== 'smart' || !S.showChart) return;
+      S.patents.forEach(function (p) { Object.keys(p.results).forEach(function (no) { p.results[no] = p.results[no].map(function (r) { return r && r.edited != null ? r : undefined; }); }); });
+      build();
+    }
+    $('o-min').addEventListener('change', rematch); $('o-top').addEventListener('change', rematch);
 
     var drop = $('drop'), fi = $('file-pdf');
     drop.addEventListener('click', function () { fi.click(); });
@@ -508,6 +591,7 @@
     });
     $('btn-logo-x').addEventListener('click', function () { S.logo = null; $('logo-prev').hidden = true; $('btn-logo-x').hidden = true; renderChart(); });
 
+    $('num-form').addEventListener('submit', function (e) { e.preventDefault(); if (addNumbers($('in-num').value)) $('in-num').value = ''; });
     $('btn-build').addEventListener('click', build);
     $('btn-stop').addEventListener('click', function () { if (S.ctl) S.ctl.abort(); });
     $('btn-redo').addEventListener('click', function () {
